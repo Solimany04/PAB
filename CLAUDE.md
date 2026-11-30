@@ -1,6 +1,6 @@
 # PAB (Personal Account GenAI Bridge) - project context
 
-Personal tool, and a portfolio/CV project for the owner (Abdelrhman). It lets Claude generate and edit images with the owner's **personal web accounts** of image generators that have no API or MCP (Gemini, ChatGPT, Microsoft Copilot, Grok) instead of paid tools like Higgsfield. Keep it production quality: clean modules, tests, docs.
+Personal tool, and a portfolio/CV project for the owner (Abdurrahman Sherif Mahmoud). It lets Claude generate and edit images with the owner's **personal web accounts** of image generators that have no API or MCP (Gemini, ChatGPT, Microsoft Copilot, Grok) instead of paid tools like Higgsfield. Keep it production quality: clean modules, tests, docs.
 
 ## How it works
 Claude Desktop -> MCP over stdio -> `server/` (Node) -> WebSocket `127.0.0.1:8765` -> `extension/` (MV3, loaded unpacked in **Microsoft Edge**) -> one pinned tab per provider site, driven by the shared `content.js` using the registry in `extension/providers.js`.
@@ -39,6 +39,5 @@ Full details are in `README.md` (architecture and sequence diagram) and `docs/PR
 - Next steps:
   1. Reload the extension in `edge://extensions` (it now needs the `downloads` permission) and fully restart Claude Desktop.
   2. Run `bridge_status`, then `generate_image` once per provider, and check the reported method and size. If one fails or says `via displayed`, run `diagnose_page` with that provider and fix `server/selectors/<provider>.json` (then mirror the fix in `extension/providers.js`).
-  3. Put the owner's full name in `LICENSE`.
 - Repository: https://github.com/Solimany04/PAB (private, default branch `main`). CI, contributing, security and issue/PR templates are in place.
 - Ideas not done yet: choosing a Gemini model or quality (e.g. Pro/"Thinking" for higher resolution), batch generation, a TypeScript migration.
