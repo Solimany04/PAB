@@ -138,17 +138,20 @@ Install Node.js 20+ (for example `brew install node`), then in the extracted fol
 
 ## Configuration
 
-Set these in the MCP client config's `"env"` block.
+Nothing needs configuring: every setting has a working default. To change something, either
+
+- run `npm run settings` in `server/` to open a local settings page (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)), which saves to the optional file `~/.pab/config.json`, or
+- set environment variables in the MCP client config's `"env"` block. These win over the file.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PAB_DEFAULT_PROVIDER` | `gemini` | Provider used when `generate_image` doesn't name one |
 | `PAB_OUTPUT_DIR` | `~/Pictures/pab` | Where images are saved |
-| `PAB_FULL_SIZE` | `download` | `download` (the provider's best full-size method), `url` (original-size URL only), `off` (displayed image) |
+| `PAB_FULL_SIZE` | `download` | `download` (the provider's best full-size method), `url` (original-size URL only), `off` (displayed image). `PAB_<PROVIDER>_FULL_SIZE` (for example `PAB_CHATGPT_FULL_SIZE`) sets it for one provider |
 | `PAB_TIMEOUT_MS` | `300000` | Per-job timeout |
 | `PAB_PORT` | `8765` | Local WebSocket port (match it in the extension popup) |
 | `PAB_EXTENSION_ID` | unset | Only accept this extension ID |
-| `PAB_SELECTORS_DIR` | `server/selectors` | Folder with one `<provider>.json` selector file per provider |
+| `PAB_<PROVIDER>_SELECTORS_FILE` | `server/selectors/<provider>.json` | Selector overrides for one provider |
 | `PAB_MAX_INLINE_BYTES` | `3500000` | Largest preview returned inline to the client |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent` (logs go to stderr) |
 

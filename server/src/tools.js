@@ -41,9 +41,11 @@ const providerArg = (config) =>
 /**
  * Registers the MCP tools.
  * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} server
- * @param {{bridge: import("./bridge.js").Bridge, config: ReturnType<import("./config.js").loadConfig>, log: any}} deps
+ * @param {{bridge: import("./bridge.js").Bridge, getConfig: () => ReturnType<import("./config.js").loadConfig>, log: any}} deps
  */
-export function registerTools(server, { bridge, config, log }) {
+export function registerTools(server, { bridge, getConfig, log }) {
+  // tool schemas are built once; request handlers re-read settings (the config file can change while running)
+  const startup = getConfig();
   server.registerTool(
     "generate_image",
     {
@@ -55,17 +57,18 @@ export function registerTools(server, { bridge, config, log }) {
         "Use new_chat=false to keep refining the previous result in the same chat. Returns saved file paths, pixel sizes and a preview.",
       inputSchema: {
         prompt: z.string().min(1).max(8000).describe("What to generate, or the edit to make to the reference image(s)"),
-        provider: providerArg(config),
+        provider: providerArg(startup),
         reference_images: z.array(z.string()).max(10).optional().describe("Absolute paths of local images to attach"),
         aspect_ratio: z.string().max(20).optional().describe("e.g. 1:1, 4:5, 9:16, 16:9 (added to the prompt)"),
         new_chat: z.boolean().optional().default(true).describe("true = fresh chat; false = continue the last one on the same site"),
         raw_prompt: z.boolean().optional().default(false).describe("Send the prompt exactly as written"),
-        output_dir: z.string().optional().describe(`Folder to save into (default ${config.outputDir})`),
+        output_dir: z.string().optional().describe(`Folder to save into (default ${startup.outputDir})`),
         filename_prefix: z.string().max(60).optional(),
       },
     },
     async (args, extra) => {
       const started = Date.now();
+      const config = getConfig();
       const progress = progressReporter(extra, log);
       const provider = providerById(args.provider || config.defaultProvider);
       const settings = config.providers[provider.id];
@@ -127,6 +130,7 @@ export function registerTools(server, { bridge, config, log }) {
       inputSchema: {},
     },
     async () => {
+      const config = getConfig();
       try {
         const s = await bridge.call("status", {}, { timeout: 12_000 });
         const tabs = s.browser?.tabs || {};
@@ -142,7 +146,9 @@ export function registerTools(server, { bridge, config, log }) {
           `Jobs in queue: ${s.jobsInQueue}`,
           `Full-size mode: ${config.fullSize}`,
           `Output folder: ${config.outputDir}`,
+          `Settings file: ${config.configFile}${config.configFileExists ? "" : " (not created; using defaults)"}`,
         ];
+        for (const w of config.warnings) lines.push(`Settings warning: ${w}`);
         if (s.extension && s.extension.protocol !== s.protocol) lines.push(`Warning: extension protocol v${s.extension.protocol}, server v${s.protocol}. Reload the extension.`);
         return { isError: !s.extensionConnected, content: [{ type: "text", text: lines.join("\n") }] };
       } catch (e) {
@@ -158,9 +164,10 @@ export function registerTools(server, { bridge, config, log }) {
       description:
         "Debugging aid: reports which CSS selectors match on PAB's tab for a provider and describes the latest response (images, buttons). " +
         "Use it when generation fails or images come back at the wrong size, then adjust that provider's file in server/selectors/.",
-      inputSchema: { provider: providerArg(config) },
+      inputSchema: { provider: providerArg(startup) },
     },
     async (args) => {
+      const config = getConfig();
       const provider = providerById(args.provider || config.defaultProvider);
       try {
         const selectors = await loadSelectors(config.providers[provider.id].selectorsFile, log);

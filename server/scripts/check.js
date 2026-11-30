@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dirs = [root, path.join(root, "src"), path.join(root, "scripts"), path.join(root, "test"), path.join(root, "..", "extension")];
+const dirs = [root, path.join(root, "src"), path.join(root, "scripts"), path.join(root, "test"), path.join(root, "settings-ui"), path.join(root, "..", "extension")];
 let count = 0;
 for (const dir of dirs) {
   for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".js"))) {
