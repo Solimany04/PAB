@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Optional settings page: `npm run settings` opens a local page (127.0.0.1, per-launch token) to view and change every setting, with bridge status, per-field reset, and badges for default, custom and environment-overridden values.
+- Optional config file `~/.pab/config.json` (path overridable with `PAB_CONFIG`), provider-aware (`server` and `providers.<id>` sections). It holds only overrides; precedence is environment > file > default.
+- `PAB_*` environment variable names; the `GEMINI_*` names still work.
+- Settings that don't need a restart (output folder, timeout, full-size mode, selectors file, preview limit) are re-read when the file changes.
+- `gemini_bridge_status` shows the settings file and any settings warnings.
+
 ## 1.1.0 - 2026-11-30
 
 ### Added

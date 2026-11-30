@@ -15,7 +15,7 @@ async function startServer(env) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entry],
-    env: { ...process.env, LOG_LEVEL: "silent", ...env },
+    env: { ...process.env, LOG_LEVEL: "silent", PAB_CONFIG: path.join(os.tmpdir(), "pab-e2e-no-config.json"), ...env },
     stderr: "ignore",
   });
   const client = new Client({ name: "test", version: "1.0.0" });

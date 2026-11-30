@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PAB settings</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>PAB settings</h1>
+      <span id="version" class="muted"></span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="lead">
+      Everything works with the defaults. Change only what you need: saved values go to the config file below,
+      and anything you reset is removed from it. Environment variables set in your MCP client config still win.
+    </p>
+
+    <section class="card" id="bridge">
+      <div class="row-between">
+        <h2>Bridge</h2>
+        <button type="button" id="refresh-bridge" class="ghost">Refresh</button>
+      </div>
+      <div id="bridge-body" class="muted">Checking...</div>
+    </section>
+
+    <section class="card">
+      <div class="row-between">
+        <div>
+          <h2>Config file</h2>
+          <code id="file-path"></code>
+          <div id="file-state" class="muted"></div>
+        </div>
+        <label class="toggle"><input type="checkbox" id="show-advanced"> Show advanced</label>
+      </div>
+      <div id="warnings"></div>
+    </section>
+
+    <form id="form" novalidate>
+      <div id="sections"></div>
+      <div class="actions">
+        <span id="message" role="status" aria-live="polite"></span>
+        <button type="button" id="reset-all" class="ghost">Reset all to defaults</button>
+        <button type="submit" id="save" disabled>Save</button>
+      </div>
+    </form>
+
+    <details class="card">
+      <summary>File contents</summary>
+      <pre id="file-preview"></pre>
+    </details>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

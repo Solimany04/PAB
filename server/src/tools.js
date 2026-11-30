@@ -36,9 +36,10 @@ const errorResult = (text) => ({ isError: true, content: [{ type: "text", text }
 /**
  * Registers the MCP tools.
  * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} server
- * @param {{bridge: import("./bridge.js").Bridge, config: ReturnType<import("./config.js").loadConfig>, log: any}} deps
+ * @param {{bridge: import("./bridge.js").Bridge, getConfig: () => ReturnType<import("./config.js").loadConfig>, log: any}} deps
  */
-export function registerTools(server, { bridge, config, log }) {
+export function registerTools(server, { bridge, getConfig, log }) {
+  const startup = getConfig();
   server.registerTool(
     "generate_image",
     {
@@ -53,12 +54,13 @@ export function registerTools(server, { bridge, config, log }) {
         aspect_ratio: z.string().max(20).optional().describe("e.g. 1:1, 4:5, 9:16, 16:9 (added to the prompt)"),
         new_chat: z.boolean().optional().default(true).describe("true = fresh Gemini chat; false = continue the last one"),
         raw_prompt: z.boolean().optional().default(false).describe("Send the prompt exactly as written"),
-        output_dir: z.string().optional().describe(`Folder to save into (default ${config.outputDir})`),
+        output_dir: z.string().optional().describe(`Folder to save into (default ${startup.outputDir})`),
         filename_prefix: z.string().max(60).optional(),
       },
     },
     async (args, extra) => {
       const started = Date.now();
+      const config = getConfig();
       const progress = progressReporter(extra, log);
       try {
         const references = await Promise.all((args.reference_images || []).map(readReference));
@@ -118,6 +120,7 @@ export function registerTools(server, { bridge, config, log }) {
       inputSchema: {},
     },
     async () => {
+      const config = getConfig();
       try {
         const s = await bridge.call("status", {}, { timeout: 12_000 });
         const lines = [
@@ -127,7 +130,9 @@ export function registerTools(server, { bridge, config, log }) {
           `Jobs in queue: ${s.jobsInQueue}`,
           `Full-size mode: ${config.fullSize}`,
           `Output folder: ${config.outputDir}`,
+          `Settings file: ${config.configFile}${config.configFileExists ? "" : " (not created; using defaults)"}`,
         ];
+        for (const w of config.warnings) lines.push(`Settings warning: ${w}`);
         if (s.extension && s.extension.protocol !== s.protocol) lines.push(`Warning: extension protocol v${s.extension.protocol}, server v${s.protocol}. Reload the extension.`);
         return { isError: !s.extensionConnected, content: [{ type: "text", text: lines.join("\n") }] };
       } catch (e) {
@@ -146,6 +151,7 @@ export function registerTools(server, { bridge, config, log }) {
       inputSchema: {},
     },
     async () => {
+      const config = getConfig();
       try {
         const selectors = await loadSelectors(config.selectorsFile, log);
         const report = await bridge.call("diagnose", { selectors }, { timeout: 15_000 });

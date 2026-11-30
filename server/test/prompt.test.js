@@ -21,9 +21,10 @@ test("slug is filesystem safe and bounded", () => {
 });
 
 test("config reads env with safe fallbacks", () => {
-  const c = loadConfig({ GEMINI_BRIDGE_PORT: "9000", GEMINI_FULL_SIZE: "url", GEMINI_TIMEOUT_MS: "-5" });
+  const file = "/nonexistent/pab-config.json";
+  const c = loadConfig({ GEMINI_BRIDGE_PORT: "9000", GEMINI_FULL_SIZE: "url", GEMINI_TIMEOUT_MS: "-5" }, { file });
   assert.equal(c.port, 9000);
   assert.equal(c.fullSize, "url");
   assert.equal(c.timeoutMs, 300000);
-  assert.equal(loadConfig({ GEMINI_FULL_SIZE: "nonsense" }).fullSize, "download");
+  assert.equal(loadConfig({ GEMINI_FULL_SIZE: "nonsense" }, { file }).fullSize, "download");
 });
