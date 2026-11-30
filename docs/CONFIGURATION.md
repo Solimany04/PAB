@@ -14,6 +14,10 @@ An invalid value is skipped with a warning (shown by `bridge_status` and on the 
 
 ## Settings page
 
+Click the PAB icon in the browser toolbar, then **Settings**. (The extension's Options entry, from right-clicking the icon or the extensions page, opens the same page.) It needs Claude Desktop to be running, because the PAB server it starts serves the page on its port (`http://127.0.0.1:8765/`); if it isn't, the options page waits and continues once the server connects.
+
+Developers can also start a standalone copy when Claude Desktop is closed:
+
 ```bash
 cd server
 npm run settings            # opens the page in your browser
@@ -22,7 +26,7 @@ npm run settings -- --no-open   # only prints the link
 
 The page lists every setting with its default, shows where the current value comes from (`default`, `custom`, or `env NAME`), and shows whether the bridge is running and the extension connected. Saving writes only the values you changed away from their defaults; resetting a field removes it from the file.
 
-Security: the page listens on 127.0.0.1 on a random port (set `PAB_SETTINGS_PORT` to fix it), and the printed link carries a token that is new on every launch that every API call must send in a header. Requests with a foreign `Host` header are refused, and the page stops by itself after 30 idle minutes.
+Security: the page is served on 127.0.0.1 only. Its API needs a random token, new for every server process, sent in a custom header (so other websites can't make the browser send it). The server gives the link with that token only to the connected extension, in its `welcome` frame; the standalone `npm run settings` prints its own. Requests with a foreign `Host` header are refused (DNS rebinding), and responses carry a strict CSP. The standalone copy uses a random port (set `PAB_SETTINGS_PORT` to fix it) and stops by itself after 30 idle minutes.
 
 ## Applying changes
 

@@ -12,6 +12,8 @@ JSON text frames over a WebSocket at `ws://127.0.0.1:<port>` (default `8765`).
 
 The first server instance to bind the port is the **hub**. Instances that get `EADDRINUSE` connect as **peers**. When a peer loses the hub, it retries binding after 0.8–1.6 s (with jitter, so only one wins) and the extension reconnects to the new hub within 3 s.
 
+The hub's port also serves plain HTTP: the settings page (`/`, `/app.js`, `/style.css`) and its token-protected JSON API (`/api/settings`, `/api/bridge`). See [CONFIGURATION.md](CONFIGURATION.md).
+
 ## Messages
 
 ### Extension → hub
@@ -28,6 +30,7 @@ The first server instance to bind the port is the **hub**. Instances that get `E
 
 ```jsonc
 { "type": "ping" }                       // every 20 s. No traffic for 65 s => connection dropped
+{ "type": "welcome", "settingsUrl": "http://127.0.0.1:8765/#token=<random>" }  // after hello: the settings page link (2.1+)
 { "type": "request", "id": "<uuid>", "action": "generate" | "status" | "diagnose", "params": { ... }, "timeout": 300000 }
 ```
 

@@ -1,6 +1,6 @@
 {
   "name": "pab-mcp",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "MCP server that generates images through your own Gemini, ChatGPT, Copilot or Grok account via a companion browser extension",
   "author": "Solimany04 (https://github.com/Solimany04)",
   "repository": {

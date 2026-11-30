@@ -423,7 +423,7 @@ async function install() {
   await launchClaudeDesktop(claudeWasOpen);
   ui.info(`Then ask Claude: "Generate an image of a lighthouse at sunset". The extension icon has no red "off" badge once it is connected.`);
   const pkg = JSON.parse(fs.readFileSync(path.join(appDir, "server", "package.json"), "utf8"));
-  if (pkg.scripts?.settings) ui.info(`To change settings (port, output folder, providers), run "npm run settings" in ${path.join(appDir, "server")}.`);
+  if (pkg.scripts?.settings) ui.info("Everything works with the default settings. To change one (output folder, providers...), click the PAB extension icon, then Settings.");
   ui.info(`To uninstall later, run ${isWin ? "Uninstall.cmd" : "./setup.sh --uninstall"}.`);
 }
 

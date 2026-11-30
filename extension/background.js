@@ -8,7 +8,7 @@ const VERSION = chrome.runtime.getManifest().version;
 const PROVIDERS = self.PAB_PROVIDERS;
 
 let ws = null;
-let state = { connected: false, port: 8765, lastError: "", lastJob: "", version: VERSION };
+let state = { connected: false, port: 8765, lastError: "", lastJob: "", version: VERSION, settingsUrl: "" };
 
 function setState(patch) {
   state = { ...state, ...patch };
@@ -37,22 +37,31 @@ function providerOf(id) {
 const send = (obj) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); };
 
 // ---------------- WebSocket ----------------
+let connecting = false;
 async function connect() {
-  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
-  const { port } = await chrome.storage.local.get({ port: 8765 });
-  setState({ port });
+  if (connecting || (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN))) return;
+  // startup fires connect() several times at once; without this guard two sockets open, the server
+  // keeps the newer one, and the older one's close event marked the bridge as disconnected
+  connecting = true;
+  let sock;
   try {
-    ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const { port } = await chrome.storage.local.get({ port: 8765 });
+    setState({ port });
+    sock = ws = new WebSocket(`ws://127.0.0.1:${port}`);
   } catch (e) {
     setState({ connected: false, lastError: String(e) });
     return;
+  } finally {
+    connecting = false;
   }
   ws.onopen = () => {
+    if (ws !== sock) return;
     setState({ connected: true, lastError: "" });
     send({ type: "hello", version: VERSION, protocol: PROTOCOL_VERSION, browser: browserName(), providers: Object.keys(PROVIDERS) });
   };
   ws.onclose = () => {
-    setState({ connected: false });
+    if (ws !== sock) return; // a replaced socket
+    setState({ connected: false, settingsUrl: "" });
     setTimeout(connect, 3000);
   };
   ws.onerror = () => {}; // onclose schedules the reconnect
@@ -60,6 +69,12 @@ async function connect() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === "ping") return send({ type: "pong" });
+    // the server's settings page link (with its private token); only accepted for our own loopback port
+    if (msg.type === "welcome") {
+      const url = String(msg.settingsUrl || "");
+      if (url.startsWith(`http://127.0.0.1:${state.port}/`)) setState({ settingsUrl: url });
+      return;
+    }
     if (msg.type !== "request") return;
     try {
       const result = await handle(msg.action, msg.params || {}, msg.id, msg.timeout);
@@ -91,6 +106,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       stopCapture();
       reply({ ok: true });
       return;
+    case "openSettings":
+      if (!state.settingsUrl) {
+        reply({ ok: false, error: state.connected ? "This PAB server is too old to show settings. Update PAB." : "Settings need the PAB server. Open Claude Desktop, wait for the green dot, then try again." });
+        return;
+      }
+      chrome.tabs.create({ url: state.settingsUrl }).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: e.message }));
+      return true;
     case "reconnect":
       try { ws?.close(); } catch {}
       ws = null;

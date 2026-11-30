@@ -18,3 +18,5 @@ button:hover { border-color: var(--muted); }
 .row button { flex: 1; }
 .row label + input + button, .row label + select + button { flex: none; }
 select { width: 110px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
+button.primary { background: #1a5fd0; border-color: #1a5fd0; color: #fff; }
+button.primary:hover { background: #164fae; }

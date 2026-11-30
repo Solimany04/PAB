@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; --muted: #646a73; }
+@media (prefers-color-scheme: dark) { :root { --muted: #9aa1ab; } }
+body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 48px 16px; }
+main { max-width: 520px; margin: 0 auto; text-align: center; }
+h1 { font-size: 20px; margin: 12px 0; }
+.muted { color: var(--muted); font-size: 13px; }

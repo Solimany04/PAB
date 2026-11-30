@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createSettingsSite } from "../src/settings-site.js";
+import { createSettingsHandler, createSettingsSite, newToken } from "../src/settings-site.js";
 import { Bridge } from "../src/bridge.js";
-import { fakeExtension, freePort } from "./helpers.js";
+import { fakeExtension, freePort, sleep } from "./helpers.js";
 
 async function start(t, env = {}) {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pab-site-")), "config.json");
@@ -92,4 +92,37 @@ test("bridge status reports a running hub and its extension", async (t) => {
   const b = await (await call("GET", "/api/bridge")).json();
   assert.equal(b.running, true);
   assert.equal(b.status.extensionConnected, true);
+});
+
+test("the hub serves the settings page on the bridge port and hands the link only to the extension", async (t) => {
+  const port = await freePort();
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pab-hub-")), "config.json");
+  const token = newToken();
+  const handler = createSettingsHandler({ file, env: {}, token, port: () => port });
+  const url = `http://127.0.0.1:${port}/#token=${token}`;
+  const bridge = new Bridge({ port, web: { handler, url: () => url } });
+  await bridge.start();
+  t.after(() => bridge.close());
+
+  const ext = await fakeExtension(port, {});
+  t.after(() => ext.close());
+  await sleep(50);
+  const welcome = ext.received.find((m) => m.type === "welcome");
+  assert.equal(welcome?.settingsUrl, url);
+
+  const page = await fetch(`http://127.0.0.1:${port}/`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /PAB settings/);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/settings`)).status, 403);
+  const ok = await fetch(`http://127.0.0.1:${port}/api/settings`, { headers: { "X-PAB-Token": token } });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).file, file);
+});
+
+test("a bridge without web pages still answers plain HTTP with 404", async (t) => {
+  const port = await freePort();
+  const bridge = new Bridge({ port });
+  await bridge.start();
+  t.after(() => bridge.close());
+  assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 404);
 });

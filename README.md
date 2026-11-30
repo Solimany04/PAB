@@ -138,10 +138,10 @@ Install Node.js 20+ (for example `brew install node`), then in the extracted fol
 
 ## Configuration
 
-Nothing needs configuring: every setting has a working default. To change something, either
+Nothing needs configuring: every setting has a working default. To change something:
 
-- run `npm run settings` in `server/` to open a local settings page (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)), which saves to the optional file `~/.pab/config.json`, or
-- set environment variables in the MCP client config's `"env"` block. These win over the file.
+- **Settings page (no terminal):** click the PAB extension icon, then **Settings**. It opens a local page served by the running PAB server and saves to the optional file `~/.pab/config.json`. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+- **Environment variables** in the MCP client config's `"env"` block. These win over the file.
 
 | Variable | Default | Purpose |
 |---|---|---|

@@ -4,13 +4,33 @@ import { loadConfig, createConfigStore, SERVER_VERSION } from "./config.js";
 import { createLogger } from "./logger.js";
 import { Bridge } from "./bridge.js";
 import { registerTools } from "./tools.js";
+import { createSettingsHandler, newToken } from "./settings-site.js";
 
 const log = createLogger(loadConfig().logLevel);
 // settings that need no restart are re-read from the optional config file on each request
 const store = createConfigStore(process.env, { log });
 const config = store.get();
 
-const bridge = new Bridge({ port: config.port, extensionId: config.extensionId, log });
+// The settings page is served on the bridge port while this instance is the hub. The extension
+// receives the link (with a per-process token) and opens it from its Settings button.
+const settingsToken = newToken();
+let bridge;
+const settingsHandler = createSettingsHandler({
+  file: store.file,
+  token: settingsToken,
+  port: () => config.port,
+  log,
+  bridgeStatus: async () => {
+    const status = await bridge.call("status", {}, { timeout: 10_000 }).catch(() => null);
+    return { port: config.port, running: true, status };
+  },
+});
+bridge = new Bridge({
+  port: config.port,
+  extensionId: config.extensionId,
+  log,
+  web: { handler: settingsHandler, url: () => `http://127.0.0.1:${config.port}/#token=${settingsToken}` },
+});
 const server = new McpServer({ name: "pab", version: SERVER_VERSION });
 registerTools(server, { bridge, getConfig: store.get, log });
 
