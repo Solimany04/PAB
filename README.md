@@ -1,5 +1,11 @@
 # Gemini Bridge
 
+[![CI](https://github.com/Solimany04/PAB/actions/workflows/ci.yml/badge.svg)](https://github.com/Solimany04/PAB/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Node.js 20+](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![Manifest V3](https://img.shields.io/badge/extension-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)
+![MCP](https://img.shields.io/badge/protocol-MCP-6E56CF)
+
 An [MCP](https://modelcontextprotocol.io) server plus a Chromium browser extension that let AI assistants such as Claude generate and edit images with a **Gemini web subscription**. Gemini consumer plans have no API, so the bridge drives a signed-in `gemini.google.com` tab and returns the full-resolution result to the assistant.
 
 ```
@@ -157,6 +163,17 @@ CI runs both on Node 20 and 22, on Ubuntu and Windows ([.github/workflows/ci.yml
 | Prompt box or send button not found | Gemini changed its UI. Run `diagnose_gemini_page`, then update `selectors.json` |
 | Images come back `via displayed` at low resolution | Run `diagnose_gemini_page` after a generation and check `downloadButton` matches |
 | Browser asks where to save the file | Turn off "Ask where to save each file" so downloads can be intercepted silently |
+
+## Roadmap
+
+- More providers: other image generators that are only available through a personal web account, such as ChatGPT.
+- Publish the extension to the Edge Add-ons and Chrome Web Store, so setup needs no manual extension step.
+- Model and quality selection (for example Gemini's higher-resolution modes).
+- Batch generation.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and conventions, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities and the threat model.
 
 ## Limitations and terms of use
 
