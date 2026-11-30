@@ -1,0 +1,31 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Status and diagnostics
+      description: Output of `gemini_bridge_status`, and of `diagnose_gemini_page` if the page automation failed.
+      render: json
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Extension and server version, browser and version, OS, MCP client.
+      placeholder: "1.1.0, Edge 131, Windows 11, Claude Desktop"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server logs
+      description: Run with LOG_LEVEL=debug. Remove anything private before pasting.
+      render: text
