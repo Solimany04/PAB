@@ -1,5 +1,5 @@
 // PAB settings page. Plain JS, no build step. Talks to the local settings API with the
-// per-launch token from the link that `npm run settings` printed.
+// per-launch token from the link it was opened with (the extension's Settings button, or `npm run settings`).
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -236,8 +236,8 @@ window.addEventListener("beforeunload", (ev) => { if (!$("#save").disabled) ev.p
 (async () => {
   if (!token) {
     $("main").replaceChildren(el("section", { class: "card" },
-      el("h2", { text: "Open this page from the terminal" }),
-      el("p", {}, "Run ", el("code", { text: "npm run settings" }), " in the server folder and use the link it prints. The link carries a key, new on every launch, that protects your settings.")));
+      el("h2", { text: "Open settings from the PAB extension" }),
+      el("p", {}, "Click the PAB icon in your browser toolbar, then Settings. The link it opens carries a private key that protects your settings.")));
     return;
   }
   try {
@@ -245,6 +245,6 @@ window.addEventListener("beforeunload", (ev) => { if (!$("#save").disabled) ev.p
     render();
     loadBridge();
   } catch (e) {
-    message(e.status === 403 ? "This link has expired. Run npm run settings again." : e.message, "bad");
+    message(e.status === 403 ? "This link has expired. Open Settings again from the PAB extension button." : e.message, "bad");
   }
 })();

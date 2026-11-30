@@ -1,10 +1,16 @@
 {
   "manifest_version": 3,
   "name": "PAB - Personal Account GenAI Bridge",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Lets a local MCP server generate images with your own Gemini, ChatGPT, Copilot or Grok account.",
   "minimum_chrome_version": "116",
-  "permissions": ["tabs", "alarms", "storage", "scripting", "downloads"],
+  "permissions": [
+    "tabs",
+    "alarms",
+    "storage",
+    "scripting",
+    "downloads"
+  ],
   "host_permissions": [
     "https://gemini.google.com/*",
     "https://*.googleusercontent.com/*",
@@ -19,24 +25,56 @@
     "https://*.grok.com/*",
     "https://*.x.ai/*"
   ],
-  "background": { "service_worker": "background.js" },
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
-      "matches": ["https://gemini.google.com/*", "https://chatgpt.com/*", "https://chat.openai.com/*", "https://copilot.microsoft.com/*", "https://grok.com/*"],
-      "js": ["page-hook.js"],
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://copilot.microsoft.com/*",
+        "https://grok.com/*"
+      ],
+      "js": [
+        "page-hook.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://gemini.google.com/*", "https://chatgpt.com/*", "https://chat.openai.com/*", "https://copilot.microsoft.com/*", "https://grok.com/*"],
-      "js": ["providers.js", "content.js"],
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://copilot.microsoft.com/*",
+        "https://grok.com/*"
+      ],
+      "js": [
+        "providers.js",
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "action": {
     "default_popup": "popup.html",
     "default_title": "PAB",
-    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png" }
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png"
+    }
   },
-  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  }
 }

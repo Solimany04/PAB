@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 - 2026-11-30
+
+### Added
+- Settings without a terminal: a **Settings** button in the extension popup, and the extension's own options page (right-click the icon, Options), open the settings page. The running server now serves that page on its own port (8765), so it is available whenever Claude Desktop is running. The server sends the link, with a private per-process key, only to the connected extension (new `welcome` frame).
+
+### Fixed
+- The popup could show "MCP server not reachable" while the extension was connected: on startup the service worker opened two sockets at once, and the replaced one's close event overwrote the state.
+
 ## 2.0.1 - 2026-11-30
 
 ### Fixed

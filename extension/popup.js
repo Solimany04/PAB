@@ -21,6 +21,11 @@ $("save").onclick = async () => {
   chrome.runtime.sendMessage({ type: "reconnect" });
 };
 $("reconnect").onclick = () => chrome.runtime.sendMessage({ type: "reconnect" });
+$("settings").onclick = async () => {
+  const r = await chrome.runtime.sendMessage({ type: "openSettings" });
+  if (r && !r.ok) $("err").textContent = r.error;
+  else window.close();
+};
 $("open").onclick = async () => {
   const r = await chrome.runtime.sendMessage({ type: "openProvider", provider: $("provider").value });
   if (r && !r.ok) $("err").textContent = r.error;

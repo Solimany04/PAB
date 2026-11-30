@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import crypto from "node:crypto";
+import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { PROTOCOL_VERSION } from "./config.js";
 import { silentLogger } from "./logger.js";
@@ -27,10 +28,15 @@ const isOpen = (ws) => ws?.readyState === WebSocket.OPEN;
  */
 export class Bridge extends EventEmitter {
   /**
-   * @param {{port: number, host?: string, extensionId?: string|null, log?: ReturnType<import("./logger.js").createLogger>}} opts
+   * @param {{port: number, host?: string, extensionId?: string|null, log?: ReturnType<import("./logger.js").createLogger>,
+   *   web?: {handler: (req: http.IncomingMessage, res: http.ServerResponse) => void, url: () => string}}} opts
+   *   web: optional HTTP pages served on the same port while this instance is the hub (the settings page);
+   *   `url()` is sent to the extension in a `welcome` frame so its popup can open them.
    */
-  constructor({ port, host = "127.0.0.1", extensionId = null, log = silentLogger }) {
+  constructor({ port, host = "127.0.0.1", extensionId = null, log = silentLogger, web = null }) {
     super();
+    this.web = web;
+    this.http = null;
     this.port = port;
     this.host = host;
     this.extensionId = extensionId;
@@ -84,6 +90,10 @@ export class Bridge extends EventEmitter {
     for (const p of this.peers) p.close();
     this.ext?.close();
     if (this.wss) await new Promise((r) => this.wss.close(() => r()));
+    if (this.http) {
+      const server = this.http;
+      await new Promise((r) => { server.close(() => r()); server.closeAllConnections(); });
+    }
   }
 
   // ---------------- roles ----------------
@@ -95,15 +105,22 @@ export class Bridge extends EventEmitter {
 
   #startHub() {
     if (this.closed) return;
+    // One HTTP server carries both the WebSocket link and the optional web pages (settings).
+    const server = http.createServer((req, res) => {
+      if (this.web) return this.web.handler(req, res);
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("not found");
+    });
     const wss = new WebSocketServer({
-      host: this.host,
-      port: this.port,
+      server,
       maxPayload: 100 * 1024 * 1024,
       // Browsers always send an Origin header, so web pages can't pose as the extension or as a peer.
       verifyClient: ({ origin, req }) => this.#isAllowedOrigin(origin) || (!origin && req.headers[PEER_HEADER] === "1"),
     });
-    wss.on("listening", () => {
+    wss.on("error", () => {}); // server errors are handled below
+    server.on("listening", () => {
       this.wss = wss;
+      this.http = server;
       this.role = "hub";
       this.warnedPortBusy = false;
       this.log.info(`hub listening on ws://${this.host}:${this.port}`);
@@ -111,9 +128,10 @@ export class Bridge extends EventEmitter {
       this.emit("role", "hub");
       this._ready?.();
     });
-    wss.on("error", (e) => {
+    server.on("error", (e) => {
       if (e.code === "EADDRINUSE") {
         wss.close();
+        server.close();
         this.#connectToHub();
       } else {
         this.log.error("WebSocket server error:", e.message);
@@ -121,6 +139,7 @@ export class Bridge extends EventEmitter {
       }
     });
     wss.on("connection", (ws, req) => (req.headers[PEER_HEADER] === "1" ? this.#acceptPeer(ws) : this.#acceptExtension(ws)));
+    server.listen(this.port, this.host);
   }
 
   #connectToHub() {
@@ -171,6 +190,8 @@ export class Bridge extends EventEmitter {
           this.log.warn(`extension speaks protocol v${this.extInfo.protocol}, server expects v${PROTOCOL_VERSION}; reload the extension`);
         }
         this.emit("extension", this.extInfo);
+        // tell the extension where the settings page is (only the extension gets this link and its token)
+        if (this.web) ws.send(JSON.stringify({ type: "welcome", settingsUrl: this.web.url() }));
       } else if (msg.type === "response") {
         this.#settle(msg);
       } else if (msg.type === "progress") {

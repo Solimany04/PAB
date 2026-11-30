@@ -48,11 +48,15 @@ export function probeBridge(port, timeout = 2500) {
   });
 }
 
+export const newToken = () => crypto.randomBytes(24).toString("base64url");
+
 /**
- * Creates the settings site. Call listen() to start it.
- * @param {{file: string, env?: NodeJS.ProcessEnv, host?: string, port?: number, token?: string, log?: any}} opts
+ * The settings page and its API as a plain request handler, so it can be mounted on the bridge
+ * hub's own port (how the extension's Settings button reaches it) or on a standalone server.
+ * @param {{file: string, env?: NodeJS.ProcessEnv, token: string, port: () => number,
+ *   bridgeStatus?: () => Promise<{port: number, running: boolean, status: object|null}>, log?: any}} opts
  */
-export function createSettingsSite({ file, env = process.env, host = "127.0.0.1", port = 0, token = crypto.randomBytes(24).toString("base64url"), log }) {
+export function createSettingsHandler({ file, env = process.env, token, port, bridgeStatus, log }) {
   const state = () => {
     const read = readConfigFile(file);
     const resolved = resolveSettings({ env, fileData: read.data });
@@ -97,13 +101,18 @@ export function createSettingsSite({ file, env = process.env, host = "127.0.0.1"
     return given.length === want.length && crypto.timingSafeEqual(given, want);
   };
 
-  let boundPort = port;
   const hostOk = (req) => {
     const h = String(req.headers.host || "").toLowerCase();
-    return h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`;
+    return h === `127.0.0.1:${port()}` || h === `localhost:${port()}`;
   };
 
-  const server = http.createServer(async (req, res) => {
+  const defaultBridgeStatus = async () => {
+    const p = resolveSettings({ env, fileData: readConfigFile(file).data }).values.server.port;
+    const status = await probeBridge(p);
+    return { port: p, running: !!status, status };
+  };
+
+  return async (req, res) => {
     try {
       if (!hostOk(req)) return send(res, 421, { error: "wrong host" });
       const url = new URL(req.url, `http://${req.headers.host}`);
@@ -113,7 +122,7 @@ export function createSettingsSite({ file, env = process.env, host = "127.0.0.1"
         return send(res, 200, fs.readFileSync(path.join(UI_DIR, name), "utf8"), type);
       }
       if (!url.pathname.startsWith("/api/")) return send(res, 404, { error: "not found" });
-      if (!tokenOk(req)) return send(res, 403, { error: "missing or wrong token; open the link printed by `npm run settings`" });
+      if (!tokenOk(req)) return send(res, 403, { error: "This settings link has expired. Open Settings again from the PAB extension button." });
 
       if (req.method === "GET" && url.pathname === "/api/settings") return send(res, 200, state());
 
@@ -132,9 +141,7 @@ export function createSettingsSite({ file, env = process.env, host = "127.0.0.1"
       }
 
       if (req.method === "GET" && url.pathname === "/api/bridge") {
-        const port = resolveSettings({ env, fileData: readConfigFile(file).data }).values.server.port;
-        const status = await probeBridge(port);
-        return send(res, 200, { port, running: !!status, status });
+        return send(res, 200, await (bridgeStatus || defaultBridgeStatus)());
       }
 
       return send(res, 404, { error: "not found" });
@@ -142,8 +149,16 @@ export function createSettingsSite({ file, env = process.env, host = "127.0.0.1"
       log?.warn(`settings site: ${e.message}`);
       return send(res, e.status || 500, { error: e.status ? e.message : "internal error" });
     }
-  });
+  };
+}
 
+/**
+ * A standalone settings server on its own port (`npm run settings`, for when the bridge isn't running).
+ * @param {{file: string, env?: NodeJS.ProcessEnv, host?: string, port?: number, token?: string, log?: any}} opts
+ */
+export function createSettingsSite({ file, env = process.env, host = "127.0.0.1", port = 0, token = newToken(), log }) {
+  let boundPort = port;
+  const server = http.createServer(createSettingsHandler({ file, env, token, port: () => boundPort, log }));
   return {
     token,
     server,
