@@ -16,6 +16,8 @@ import {
   backupName,
   claudeDesktopConfigPaths,
   defaultInstallDir,
+  DEPS_STAMP_FILE,
+  depsStamp,
   findNpmCli,
   isSkipped,
   nodeMajor,
@@ -96,11 +98,16 @@ function copyApp(installDir) {
 
 function installDependencies(appDir) {
   const serverDir = path.join(appDir, "server");
-  const marker = path.join(serverDir, "node_modules", "@modelcontextprotocol", "sdk", "package.json");
-  if (fs.existsSync(marker)) {
+  const lockFile = path.join(serverDir, "package-lock.json");
+  const stampFile = path.join(serverDir, "node_modules", DEPS_STAMP_FILE);
+  const expected = fs.existsSync(lockFile) ? depsStamp(fs.readFileSync(lockFile)) : null;
+  // Only reuse node_modules that were installed from this exact lock file; leftovers from an
+  // older version (for example a different zod major) would make the server crash at start.
+  if (expected && fs.existsSync(stampFile) && fs.readFileSync(stampFile, "utf8").trim() === expected) {
     ui.ok("Dependencies already present");
     return;
   }
+  fs.rmSync(path.join(serverDir, "node_modules"), { recursive: true, force: true });
   ui.info("Downloading dependencies (about 10 MB, takes a few seconds)...");
   const npmCli = findNpmCli(process.execPath);
   const npmArgs = [fs.existsSync(path.join(serverDir, "package-lock.json")) ? "ci" : "install", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error"];
@@ -108,6 +115,7 @@ function installDependencies(appDir) {
     ? spawnSync(process.execPath, [npmCli, ...npmArgs], { cwd: serverDir, stdio: "inherit" })
     : spawnSync("npm", npmArgs, { cwd: serverDir, stdio: "inherit", shell: isWin });
   if (result.status !== 0) throw new SetupError("npm could not install the server dependencies. Check your internet connection and run setup again.");
+  if (expected) fs.writeFileSync(stampFile, expected + "\n");
   ui.ok("Dependencies installed");
 }
 
@@ -190,7 +198,7 @@ function selfTest(entryFile) {
   });
 }
 
-/** Unpacked extensions the browser already knows, read from its profile preferences. */
+/** Folders of the unpacked extensions the browser has loaded, read from its profile preferences. */
 function loadedExtensionPaths(browser) {
   const home = os.homedir();
   const local = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
@@ -237,27 +245,74 @@ function openExtensionsPage(browser) {
   return spawnSync("cmd.exe", ["/d", "/c", "start", '""', exe, url], { stdio: "ignore", windowsVerbatimArguments: true }).status === 0;
 }
 
-function setUpExtension(appDir) {
+/** Older copies of this extension loaded from another folder (for example a v1 download). */
+function otherCopies(loaded, extDir) {
+  const mine = path.resolve(extDir).toLowerCase();
+  return [...loaded].filter((p) => {
+    if (p === mine) return false;
+    try {
+      const name = JSON.parse(fs.readFileSync(path.join(p, "manifest.json"), "utf8")).name || "";
+      return PRODUCT.extensionNamePatterns.some((re) => re.test(name));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Waits until the browser's profile lists the extension, or the user presses Enter. */
+function waitForExtension(browser, extDir, timeoutMs = 15 * 60_000) {
+  const mine = path.resolve(extDir).toLowerCase();
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    let settled = false;
+    const finish = (loaded) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(poll);
+      clearTimeout(timer);
+      rl.close();
+      resolve(loaded);
+    };
+    const poll = setInterval(() => loadedExtensionPaths(browser).has(mine) && finish(true), 1500);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    rl.on("line", () => finish(loadedExtensionPaths(browser).has(mine)));
+  });
+}
+
+/** @returns {Promise<boolean>} whether the extension is known to be loaded */
+async function setUpExtension(appDir) {
   const extDir = path.join(appDir, "extension");
   const name = opts.browser === "edge" ? "Edge" : "Chrome";
   const page = opts.browser === "edge" ? "edge://extensions" : "chrome://extensions";
   if (opts.browser === "none") {
     ui.info(`Load this folder as an unpacked extension in Chrome or Edge: ${extDir}`);
-    return;
+    return false;
   }
-  if (loadedExtensionPaths(opts.browser).has(path.resolve(extDir).toLowerCase())) {
+  const loaded = loadedExtensionPaths(opts.browser);
+  for (const old of otherCopies(loaded, extDir)) {
+    ui.warn(`An older copy of the extension is loaded from ${old}. Click "Remove" on it at ${page}, or it will compete with the new one.`);
+  }
+  if (loaded.has(path.resolve(extDir).toLowerCase())) {
     ui.ok(`Already loaded in ${name}. If ${name} is open, click "Reload" on the extension at ${page} to pick up the update.`);
-    return;
+    return true;
   }
   const copied = copyToClipboard(extDir);
   const opened = openExtensionsPage(opts.browser);
-  openPath(extDir);
-  ui.info(`Browsers only allow this last part by hand. ${opened ? `${name}'s extensions page is open.` : `Open ${page} in ${name}.`}`);
-  ui.info(`  1. Turn on "Developer mode" (a switch on that page).`);
+  console.log("");
+  console.log(paint("1;33", `  ACTION NEEDED: add the extension to ${name}. Browsers do not let installers do this step.`));
+  ui.info(opened ? `${name}'s extensions page is now open.` : `Open ${page} in ${name}.`);
+  ui.info(`  1. Turn on "Developer mode" (a switch on that page; in Edge it is in the left-hand menu).`);
   ui.info(`  2. Click "Load unpacked".`);
-  ui.info(`  3. Select this folder${copied ? " (its path is on your clipboard, paste it in the folder box)" : ""}:`);
+  ui.info(`  3. ${copied ? "Paste this folder path (it is already on your clipboard) into the folder box and click Select Folder" : "Select this folder"}:`);
   ui.info(`     ${extDir}`);
+  if (opts.yes) return false;
+  ui.info(`Waiting for ${name} to show the extension... (press Enter to skip)`);
+  const ok = await waitForExtension(opts.browser, extDir);
+  if (ok) ui.ok(`Extension loaded in ${name}`);
+  return ok;
 }
+
+const page = () => (opts.browser === "chrome" ? "chrome://extensions" : "edge://extensions");
 
 function claudeDesktopRunning() {
   if (isWin) {
@@ -320,9 +375,13 @@ async function install() {
   configureClaudeCode(entryFile);
 
   ui.step(6, total, "Browser extension");
-  setUpExtension(appDir);
+  const extensionReady = await setUpExtension(appDir);
 
-  console.log(paint("1;32", "\nSetup finished."));
+  if (extensionReady) console.log(paint("1;32", "\nSetup finished."));
+  else {
+    console.log(paint("1;33", "\nSetup is done except for the extension."));
+    ui.info(`Claude cannot make images until it is loaded: ${page()} -> Developer mode -> Load unpacked -> ${path.join(appDir, "extension")}`);
+  }
   await restartClaudeDesktop();
   ui.info(`Then ask Claude: "Generate an image of a lighthouse at sunset". The extension icon has no red "off" badge once it is connected.`);
   const pkg = JSON.parse(fs.readFileSync(path.join(appDir, "server", "package.json"), "utf8"));

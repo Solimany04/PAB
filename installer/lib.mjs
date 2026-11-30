@@ -1,4 +1,5 @@
 // Pure helpers for the installer. No side effects at import time, so they can be unit tested.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -126,6 +127,13 @@ export function findNpmCli(nodePath, exists = fs.existsSync) {
   ];
   return candidates.find((p) => exists(p)) || null;
 }
+
+/** File inside node_modules recording which lock file it was installed from. */
+export const DEPS_STAMP_FILE = ".pab-deps";
+
+/** Fingerprint of a package-lock.json, so stale node_modules from an older version are replaced. */
+export const depsStamp = (lockContent) =>
+  crypto.createHash("sha256").update(String(lockContent).replace(/\r\n/g, "\n")).digest("hex");
 
 /** Whether `rel` (relative to the repo root, any separator) should be left out of the install. */
 export function isSkipped(rel, patterns) {

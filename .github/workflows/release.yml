@@ -22,7 +22,10 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
       - name: Install production dependencies
         working-directory: server
-        run: npm ci --omit=dev --no-audit --no-fund
+        run: |
+          npm ci --omit=dev --no-audit --no-fund
+          # lets the installer reuse these node_modules instead of downloading them again
+          node --input-type=module -e "import fs from 'node:fs'; import { depsStamp, DEPS_STAMP_FILE } from '../installer/lib.mjs'; fs.writeFileSync('node_modules/' + DEPS_STAMP_FILE, depsStamp(fs.readFileSync('package-lock.json')) + '\n')"
       - name: Build zip
         run: |
           name="PAB-${GITHUB_REF_NAME#v}"

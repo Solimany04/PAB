@@ -117,3 +117,9 @@ test("helpers: nodeMajor and backupName", () => {
   assert.equal(nodeMajor("20.0.0"), 20);
   assert.equal(backupName("c.json", new Date("2026-11-30T11:05:09.123Z")), "c.json.backup-20261130-110509");
 });
+
+test("depsStamp ignores line endings and changes with the lock file", async () => {
+  const { depsStamp } = await import("../lib.mjs");
+  assert.equal(depsStamp('{"a":1}\n'), depsStamp('{"a":1}\r\n'));
+  assert.notEqual(depsStamp('{"a":1}'), depsStamp('{"a":2}'));
+});
