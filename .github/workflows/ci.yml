@@ -6,6 +6,7 @@ on:
 
 jobs:
   test:
+    name: Server (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +17,7 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -25,3 +26,36 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+
+  installer:
+    name: Installer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit and end-to-end tests
+        working-directory: installer
+        run: node --test
+      - name: Windows one-click path (downloads a private Node.js, installs, uninstalls)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PAB_FORCE_PORTABLE_NODE: "1"
+          PAB_SKIP_CLAUDE_CODE: "1"
+          PAB_INSTALL_DIR: ${{ runner.temp }}\pab
+          PAB_CLAUDE_CONFIG: ${{ runner.temp }}\claude\claude_desktop_config.json
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\windows\setup.ps1 --yes --browser none --no-restart
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $config = Get-Content $env:PAB_CLAUDE_CONFIG -Raw | ConvertFrom-Json
+          $entry = $config.mcpServers.pab
+          if (-not $entry) { throw "pab entry missing" }
+          if ($entry.command -ne "$env:PAB_INSTALL_DIR\runtime\node.exe") { throw "unexpected command: $($entry.command)" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\windows\setup.ps1 --uninstall --yes
+          if (Test-Path $env:PAB_INSTALL_DIR) { throw "install folder was not removed" }

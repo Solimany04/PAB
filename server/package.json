@@ -2,6 +2,16 @@
   "name": "gemini-bridge-mcp",
   "version": "1.1.0",
   "description": "MCP server that generates images through a Gemini web subscription via a companion browser extension",
+  "author": "Solimany04 (https://github.com/Solimany04)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Solimany04/PAB.git",
+    "directory": "server"
+  },
+  "homepage": "https://github.com/Solimany04/PAB#readme",
+  "bugs": {
+    "url": "https://github.com/Solimany04/PAB/issues"
+  },
   "type": "module",
   "main": "index.js",
   "bin": {
@@ -28,6 +38,6 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.17.0",
     "ws": "^8.18.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   }
 }
