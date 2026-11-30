@@ -32,6 +32,6 @@ Full details are in `README.md` (architecture and sequence diagram) and `docs/PR
 - Next steps:
   1. Reload the extension in `edge://extensions` (it now needs the `downloads` permission) and fully restart Claude Desktop.
   2. Run `gemini_bridge_status`, then `generate_image`, and check the reported method and size. If it says `via displayed`, run `diagnose_gemini_page` and fix `downloadButton` / `imageContainer` in `selectors.json`.
-  3. Copy `.github/workflows/ci.yml` from the delivered zip; remote tools couldn't write `.github`.
-  4. Put the owner's full name in `LICENSE`, then `git init` and publish to GitHub.
+  3. Put the owner's full name in `LICENSE`.
+- Repository: https://github.com/Solimany04/PAB (private, default branch `main`). CI, contributing, security and issue/PR templates are in place.
 - Ideas not done yet: choosing a Gemini model or quality (e.g. Pro/"Thinking" for higher resolution), batch generation, a TypeScript migration.
