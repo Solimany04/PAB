@@ -118,7 +118,12 @@ Install Node.js 20+ (for example `brew install node`), then in the extracted fol
 
 ## Configuration
 
-Set these in the MCP client config's `"env"` block.
+Nothing needs configuring: every setting has a working default. To change something, either
+
+- run `npm run settings` in `server/` to open a local settings page (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)), which saves to the optional file `~/.pab/config.json`, or
+- set environment variables in the MCP client config's `"env"` block. These win over the file.
+
+Each variable also has a `PAB_` name (`PAB_OUTPUT_DIR`, `PAB_FULL_SIZE`, `PAB_TIMEOUT_MS`, `PAB_PORT`, `PAB_EXTENSION_ID`, `PAB_MAX_INLINE_BYTES`); the `GEMINI_` names below keep working.
 
 | Variable | Default | Purpose |
 |---|---|---|

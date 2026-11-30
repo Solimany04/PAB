@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- Optional settings page: `npm run settings` opens a local page (127.0.0.1, per-launch token) to view and change every setting, with bridge status, per-field reset, and badges for default, custom and environment-overridden values.
+- Optional config file `~/.pab/config.json` (path overridable with `PAB_CONFIG`), provider-aware (`server` and `providers.<id>` sections). It holds only overrides; precedence is environment > file > default.
+- `PAB_*` environment variable names; the `GEMINI_*` names still work.
+- Settings that don't need a restart (output folder, timeout, full-size mode, selectors file, preview limit) are re-read when the file changes.
+- `gemini_bridge_status` shows the settings file and any settings warnings.
 - One-click setup: `Setup.cmd` on Windows, `setup.sh` on macOS and Linux. Installs to a per-user folder, downloads a private Node.js on Windows when needed (SHA-256 verified), installs dependencies, self-tests the server over MCP, registers it with Claude Desktop (regular and Microsoft Store builds, with a backup) and Claude Code, opens the browser's extensions page with the folder path on the clipboard, and offers to restart Claude Desktop. Re-running updates in place; `Uninstall.cmd` / `setup.sh --uninstall` removes it.
 - Existing `gemini-images` entries are migrated to the `pab` key, keeping their `env` settings.
 - Release workflow that publishes a zip with server dependencies included, and installer tests on Windows, macOS and Linux in CI.

@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --text: #1d1f23;
+  --muted: #646a73;
+  --border: #d8dce2;
+  --accent: #1a5fd0;
+  --accent-text: #ffffff;
+  --ok: #188038;
+  --warn: #9a6700;
+  --warn-bg: #fff6dc;
+  --bad: #b3261e;
+  --env: #7b3fb8;
+  --dirty: #fff7e0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a;
+    --card: #1e2125;
+    --text: #e6e8eb;
+    --muted: #9aa1ab;
+    --border: #33373d;
+    --accent: #6c9ef8;
+    --accent-text: #0d1117;
+    --ok: #4fbf6c;
+    --warn: #e3b341;
+    --warn-bg: #2d2610;
+    --bad: #f2867f;
+    --env: #c39af0;
+    --dirty: #2b2716;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+.top { background: var(--card); border-bottom: 1px solid var(--border); }
+.top .wrap { display: flex; align-items: baseline; gap: 10px; padding-top: 14px; padding-bottom: 14px; }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 4px; }
+h2.group { margin: 24px 0 8px; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.lead { color: var(--muted); margin: 18px 0; }
+.muted { color: var(--muted); }
+code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
+
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin: 12px 0; }
+.card > p { margin: 0 0 8px; }
+.row-between { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+details summary { cursor: pointer; font-weight: 600; }
+pre { margin: 10px 0 0; padding: 10px; background: var(--bg); border-radius: 6px; overflow: auto; font: 12.5px/1.45 ui-monospace, Consolas, monospace; }
+
+.field { padding: 12px 0; border-top: 1px solid var(--border); }
+.field:first-of-type { border-top: 0; }
+.field.dirty { background: var(--dirty); margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+.field.advanced { display: none; }
+.show-advanced .field.advanced { display: block; }
+.field-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.field-head label { font-weight: 600; }
+.spacer { flex: 1; }
+.help { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.error { color: var(--bad); font-size: 12.5px; }
+.error:empty { display: none; }
+
+input[type="text"], input[type="number"], select {
+  width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--text); font: inherit;
+}
+input[type="number"] { max-width: 220px; }
+select { max-width: 260px; }
+input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.badge.file { color: var(--accent); border-color: var(--accent); }
+.badge.env { color: var(--env); border-color: var(--env); }
+.badge.restart { color: var(--warn); border-color: var(--warn); }
+
+.note { font-size: 12.5px; padding: 8px 10px; border-radius: 6px; margin-top: 8px; }
+.note.warn { background: var(--warn-bg); color: var(--warn); }
+.note.env { border: 1px dashed var(--env); color: var(--env); }
+
+button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.ghost { background: transparent; color: var(--text); border-color: var(--border); }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12.5px; }
+.toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+
+.actions {
+  position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap;
+  padding: 12px 0; background: var(--bg); border-top: 1px solid var(--border);
+}
+#message { flex: 1; font-size: 13px; }
+#message.ok { color: var(--ok); }
+#message.bad { color: var(--bad); }
+
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); vertical-align: middle; }
+.dot.on { background: var(--ok); }
+.dot.half { background: var(--warn); }
+
+@media (max-width: 520px) {
+  .actions button { flex: 1; }
+  #message { flex-basis: 100%; }
+}

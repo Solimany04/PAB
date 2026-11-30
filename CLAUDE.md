@@ -8,14 +8,15 @@ Full details are in `README.md` (architecture and sequence diagram) and `docs/PR
 
 ## Layout
 - `server/index.js`: entry point. Keep this path, because Claude Desktop's config points to it.
-- `server/src/`: `main.js` (lifecycle), `bridge.js` (hub/peer WebSocket, queue, heartbeats), `tools.js` (MCP tools), `images.js` (header-only size sniffing), `prompt.js`, `config.js` (env vars), `logger.js` (stderr only; stdout is the MCP channel).
+- `server/src/`: `main.js` (lifecycle), `bridge.js` (hub/peer WebSocket, queue, heartbeats), `tools.js` (MCP tools), `images.js` (header-only size sniffing), `prompt.js`, `config.js` (resolved config + live reload), `settings.js` (settings schema, optional `~/.pab/config.json`, env > file > default), `settings-site.js` (optional local settings page API), `logger.js` (stderr only; stdout is the MCP channel).
+- `server/settings-ui/`: static settings page (no build step), launched with `npm run settings`. New settings go in the schema in `settings.js`; the page renders from it. Providers add a `providers.<id>` section (`registerProvider`).
 - `server/selectors.json`: Gemini DOM selectors, re-read on every request (hot reload). Update this first when Gemini's UI changes.
-- `server/test/`: node:test suites (unit, bridge integration, MCP end-to-end with a fake extension). `npm test` should show 22 passing.
+- `server/test/`: node:test suites (unit, bridge integration, MCP end-to-end with a fake extension). `npm test` should show 37 passing.
 - `Setup.cmd` / `Uninstall.cmd` / `setup.sh` -> `installer/windows/setup.ps1` (gets Node.js) -> `installer/setup.mjs` (does the install). Names it depends on (Claude config key `pab`, install folder) live in `installer/product.mjs`. Tests: `cd installer && node --test`. Env overrides for tests: `PAB_INSTALL_DIR`, `PAB_CLAUDE_CONFIG`, `PAB_SKIP_CLAUDE_CODE`, `PAB_FORCE_PORTABLE_NODE`.
 - `extension/`: `background.js` (service worker, WebSocket client, tab management, `chrome.downloads` interception), `content.js` (DOM automation and diagnostics), `page-hook.js` (MAIN world; delays `URL.revokeObjectURL`), popup files, icons.
 
 ## Commands (run in `server/`)
-- `npm install`, `npm test`, `npm run check` (syntax check and server/extension version match).
+- `npm install`, `npm test`, `npm run check` (syntax check and server/extension version match), `npm run settings` (optional settings page).
 - The extension and server versions must match (currently 1.1.0). Bump both and add a `CHANGELOG.md` entry.
 
 ## Decisions and lessons learned
