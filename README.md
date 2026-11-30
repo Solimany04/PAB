@@ -195,7 +195,7 @@ CI runs both on Node 20 and 22, on Ubuntu and Windows ([.github/workflows/ci.yml
 | Prompt box or send button not found | The site changed its UI. Run `diagnose_page` with that provider, then update `server/selectors/<provider>.json` |
 | Images come back `via displayed` at low resolution | Run `diagnose_page` after a generation and check `downloadButton` (or `responseImages`) matches |
 | The site answers with text instead of an image | Some sites need an image-capable plan or mode (for example ChatGPT's image tool or Grok's Imagine). Make sure image generation works when you try it by hand |
-| Browser asks where to save the file | Turn off "Ask where to save each file" so downloads can be intercepted silently |
+| Browser asks where to save the file | Update to 2.0.1 or later and reload the extension: PAB now takes over the download before the browser sees it. If it still appears, the site changed how it downloads; run `diagnose_page` and report it |
 
 ## Roadmap
 

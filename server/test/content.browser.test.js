@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EXTENSION_DIR } from "../scripts/extension-providers.js";
 import { TINY_PNG } from "./helpers.js";
+import { imageInfo } from "../src/images.js";
 
 let chromium = null;
 try {
@@ -16,9 +17,13 @@ try {
 
 const providersSrc = fs.readFileSync(path.join(EXTENSION_DIR, "providers.js"), "utf8");
 const contentSrc = fs.readFileSync(path.join(EXTENSION_DIR, "content.js"), "utf8");
+const pageHookSrc = fs.readFileSync(path.join(EXTENSION_DIR, "page-hook.js"), "utf8");
 
 // A fake site: initial HTML, plus a script that answers a sent prompt with generated image(s).
-// `IMG`/`IMG2` are 512x384 / 400x384 PNG data URLs; `addPreview()` shows an attachment chip.
+// `IMG`/`IMG2` are 512x384 / 400x384 PNG data URLs (what the page displays), `FULL` is 2048x1536
+// (what a "download full size" button saves); `addPreview()` shows an attachment chip.
+// `saveViaLink(url, how)` is how sites save a file: a temporary <a download> clicked with
+// a.click() ("click") or a synthetic MouseEvent on an attached link ("dispatch").
 const SITES = {
   gemini: {
     url: "https://gemini.google.com/app",
@@ -30,9 +35,13 @@ const SITES = {
       document.querySelector(".send-button").onclick = () => {
         const r = document.createElement("model-response"); r.innerHTML = "Gemini said <p>Here you go</p>"; chat.append(r);
         const stop = document.createElement("button"); stop.setAttribute("aria-label", "Stop response"); document.body.append(stop);
-        setTimeout(() => { r.insertAdjacentHTML("beforeend", '<generated-image><img src="' + IMG + '"></generated-image>'); stop.remove(); }, 800);
+        setTimeout(() => {
+          r.insertAdjacentHTML("beforeend", '<generated-image><img src="' + IMG + '"><button data-test-id="download-generated-image-button">Download full size image</button></generated-image>');
+          r.querySelector("generated-image button").onclick = async () => saveViaLink(URL.createObjectURL(await (await fetch(FULL)).blob()), "click");
+          stop.remove();
+        }, 800);
       };`,
-    expect: { count: 1, method: "displayed", text: "Here you go" },
+    expect: { count: 1, method: "download", width: 2048, text: "Here you go" },
   },
   chatgpt: {
     url: "https://chatgpt.com/",
@@ -61,9 +70,12 @@ const SITES = {
       document.querySelector("[data-testid=submit-button]").onclick = () => {
         if (!document.querySelector("#userInput").value) return;
         const a = document.createElement("div"); a.setAttribute("data-content", "ai-message"); a.textContent = "Copilot said: Here is your image"; chat.append(a);
-        setTimeout(() => a.insertAdjacentHTML("beforeend", '<img alt="generated image" src="' + IMG + '">'), 600);
+        setTimeout(() => {
+          a.insertAdjacentHTML("beforeend", '<figure><img alt="generated image" src="' + IMG + '"><button aria-label="Download">Download</button></figure>');
+          a.querySelector("figure button").onclick = () => saveViaLink(FULL, "dispatch");
+        }, 600);
       };`,
-    expect: { count: 1, method: "displayed", text: "Here is your image" },
+    expect: { count: 1, method: "download", width: 2048, text: "Here is your image" },
   },
   grok: {
     url: "https://grok.com/",
@@ -85,11 +97,24 @@ async function openSite(browser, site) {
   const page = await browser.newPage();
   await page.route("**/*", (route) => route.fulfill({ status: 200, contentType: "text/html", body: `<!doctype html><html><body>${site.html}</body></html>` }));
   await page.goto(site.url);
-  await page.evaluate(({ script, providersSrc, contentSrc }) => {
+  page.downloads = 0;
+  page.on("download", () => page.downloads++);
+  await page.evaluate(({ script, pageHookSrc, providersSrc, contentSrc }) => {
+    new Function(pageHookSrc)(); // MAIN-world hook, loaded by the manifest at document_start
     const canvas = document.createElement("canvas");
     canvas.height = 384;
     canvas.width = 512; window.IMG = canvas.toDataURL("image/png");
     canvas.width = 400; window.IMG2 = canvas.toDataURL("image/png");
+    canvas.width = 2048; canvas.height = 1536; window.FULL = canvas.toDataURL("image/png");
+    window.saveViaLink = (href, how) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = "Generated_Image.png";
+      if (how === "click") return a.click();
+      document.body.append(a);
+      a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      a.remove();
+    };
     window.addPreview = (tag, name, attr, value) => {
       const el = document.createElement(tag);
       if (attr) el.setAttribute(attr, value);
@@ -113,7 +138,7 @@ async function openSite(browser, site) {
     new Function(providersSrc)();
     new Function(contentSrc)();
     window.__send = (msg) => new Promise((resolve) => listener(msg, {}, resolve));
-  }, { script: site.script, providersSrc, contentSrc });
+  }, { script: site.script, pageHookSrc, providersSrc, contentSrc });
   return page;
 }
 
@@ -135,7 +160,9 @@ for (const [id, site] of Object.entries(SITES)) {
         assert.equal(img.method, site.expect.method);
         assert.equal(img.mimeType, "image/png");
         assert.ok(img.base64.length > 1000);
+        if (site.expect.width) assert.equal(imageInfo(Buffer.from(img.base64, "base64")).width, site.expect.width, "full-size image");
       }
+      assert.equal(page.downloads, 0, "no browser download (and so no Save As dialog) was started");
       assert.equal(res.result.text, site.expect.text);
       const progress = await page.evaluate(() => window.__progress);
       assert.ok(progress.includes("Attaching 1 reference image(s)"));

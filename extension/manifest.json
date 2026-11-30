@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PAB - Personal Account GenAI Bridge",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Lets a local MCP server generate images with your own Gemini, ChatGPT, Copilot or Grok account.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "alarms", "storage", "scripting", "downloads"],
