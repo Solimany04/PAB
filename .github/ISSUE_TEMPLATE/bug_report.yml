@@ -13,7 +13,7 @@ body:
     id: status
     attributes:
       label: Status and diagnostics
-      description: Output of `gemini_bridge_status`, and of `diagnose_gemini_page` if the page automation failed.
+      description: Which provider, the output of `bridge_status`, and of `diagnose_page` for that provider if the page automation failed.
       render: json
   - type: input
     id: versions

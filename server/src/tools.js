@@ -4,6 +4,7 @@ import { z } from "zod";
 import { expandHome } from "./config.js";
 import { buildPrompt, slug } from "./prompt.js";
 import { imageInfo, extensionFor, readReference } from "./images.js";
+import { PROVIDERS, PROVIDER_IDS, providerById } from "./providers.js";
 
 /** Loads selector overrides. Missing or invalid file => null (the extension uses its built-in defaults). */
 export async function loadSelectors(file, log) {
@@ -32,6 +33,10 @@ function progressReporter(extra, log) {
 }
 
 const errorResult = (text) => ({ isError: true, content: [{ type: "text", text }] });
+const providerList = PROVIDERS.map((p) => `${p.id} (${p.name}${p.status === "stable" ? "" : `, ${p.status}`})`).join(", ");
+const providerArg = (config) =>
+  z.enum(/** @type {[string, ...string[]]} */ (PROVIDER_IDS)).optional()
+    .describe(`Which signed-in site to use: ${providerList}. Default: ${config.defaultProvider}`);
 
 /**
  * Registers the MCP tools.
@@ -39,20 +44,23 @@ const errorResult = (text) => ({ isError: true, content: [{ type: "text", text }
  * @param {{bridge: import("./bridge.js").Bridge, getConfig: () => ReturnType<import("./config.js").loadConfig>, log: any}} deps
  */
 export function registerTools(server, { bridge, getConfig, log }) {
+  // tool schemas are built once; request handlers re-read settings (the config file can change while running)
   const startup = getConfig();
   server.registerTool(
     "generate_image",
     {
-      title: "Generate image with Gemini",
+      title: "Generate image",
       description:
-        "Generate or edit images with the user's Gemini web subscription (gemini.google.com) through the Gemini Bridge browser extension. " +
-        "Write a complete, descriptive prompt. Pass local image paths in reference_images to edit a photo or use it as a reference. " +
-        "Use new_chat=false to keep refining the previous result in the same Gemini chat. Returns saved file paths, pixel sizes and a preview.",
+        "Generate or edit images with the user's own signed-in image generation account (Gemini, ChatGPT, Microsoft Copilot or Grok) " +
+        "through the PAB browser extension, with no API key. Write a complete, descriptive prompt. " +
+        "Pass local image paths in reference_images to edit a photo or use it as a reference. " +
+        "Use new_chat=false to keep refining the previous result in the same chat. Returns saved file paths, pixel sizes and a preview.",
       inputSchema: {
         prompt: z.string().min(1).max(8000).describe("What to generate, or the edit to make to the reference image(s)"),
+        provider: providerArg(startup),
         reference_images: z.array(z.string()).max(10).optional().describe("Absolute paths of local images to attach"),
         aspect_ratio: z.string().max(20).optional().describe("e.g. 1:1, 4:5, 9:16, 16:9 (added to the prompt)"),
-        new_chat: z.boolean().optional().default(true).describe("true = fresh Gemini chat; false = continue the last one"),
+        new_chat: z.boolean().optional().default(true).describe("true = fresh chat; false = continue the last one on the same site"),
         raw_prompt: z.boolean().optional().default(false).describe("Send the prompt exactly as written"),
         output_dir: z.string().optional().describe(`Folder to save into (default ${startup.outputDir})`),
         filename_prefix: z.string().max(60).optional(),
@@ -62,20 +70,22 @@ export function registerTools(server, { bridge, getConfig, log }) {
       const started = Date.now();
       const config = getConfig();
       const progress = progressReporter(extra, log);
+      const provider = providerById(args.provider || config.defaultProvider);
+      const settings = config.providers[provider.id];
       try {
         const references = await Promise.all((args.reference_images || []).map(readReference));
         const text = buildPrompt({ ...args, hasReferences: references.length > 0 });
-        const selectors = await loadSelectors(config.selectorsFile, log);
-        progress("Sending prompt to Gemini");
+        const selectors = await loadSelectors(settings.selectorsFile, log);
+        progress(`Sending prompt to ${provider.name}`);
 
         const result = await bridge.call(
           "generate",
-          { text, images: references, newChat: args.new_chat ?? true, selectors, fullSize: config.fullSize },
+          { provider: provider.id, text, images: references, newChat: args.new_chat ?? true, selectors, fullSize: settings.fullSize },
           { timeout: config.timeoutMs, onProgress: progress }
         );
 
         if (!result?.images?.length) {
-          return errorResult(`Gemini returned no image.${result?.text ? `\nGemini replied:\n${result.text}` : ""}`);
+          return errorResult(`${provider.name} returned no image.${result?.text ? `\n${provider.name} replied:\n${result.text}` : ""}`);
         }
 
         const dir = path.resolve(expandHome(args.output_dir || config.outputDir));
@@ -100,32 +110,38 @@ export function registerTools(server, { bridge, getConfig, log }) {
           }
         }
         const seconds = ((Date.now() - started) / 1000).toFixed(1);
-        log.info(`generated ${result.images.length} image(s) in ${seconds}s`);
-        const note = result.text ? `\n\nGemini's reply: ${result.text}` : "";
+        log.info(`${provider.id}: generated ${result.images.length} image(s) in ${seconds}s`);
+        const note = result.text ? `\n\n${provider.name}'s reply: ${result.text}` : "";
         return {
-          content: [{ type: "text", text: `Saved ${result.images.length} image(s) in ${seconds}s:\n${lines.join("\n")}${note}` }, ...previews],
+          content: [{ type: "text", text: `Saved ${result.images.length} image(s) from ${provider.name} in ${seconds}s:\n${lines.join("\n")}${note}` }, ...previews],
         };
       } catch (e) {
-        log.warn("generate_image failed:", e.code || "", e.message);
-        return errorResult(`Gemini Bridge error${e.code ? ` [${e.code}]` : ""}: ${e.message}`);
+        log.warn(`generate_image (${provider.id}) failed:`, e.code || "", e.message);
+        return errorResult(`PAB error${e.code ? ` [${e.code}]` : ""} (${provider.name}): ${e.message}`);
       }
     }
   );
 
   server.registerTool(
-    "gemini_bridge_status",
+    "bridge_status",
     {
-      title: "Gemini Bridge status",
-      description: "Check whether the Gemini Bridge browser extension is connected and its Gemini tab is ready.",
+      title: "PAB status",
+      description: "Check whether the PAB browser extension is connected, which image generation sites it supports, and which of their tabs are open.",
       inputSchema: {},
     },
     async () => {
       const config = getConfig();
       try {
         const s = await bridge.call("status", {}, { timeout: 12_000 });
+        const tabs = s.browser?.tabs || {};
         const lines = [
           `Extension: ${s.extensionConnected ? `connected (v${s.extension?.version ?? "?"}, ${s.extension?.browser ?? "?"})` : "NOT connected"}`,
-          `Gemini tab: ${s.browser?.geminiTab ?? "not open yet (opens on first request)"}`,
+          "Providers:",
+          ...PROVIDERS.map((p) => {
+            const tab = tabs[p.id] ? `tab open at ${tabs[p.id]}` : "tab opens on first request";
+            const def = p.id === config.defaultProvider ? ", default" : "";
+            return `  - ${p.id}: ${p.name} (${p.status}${def}) - ${tab}`;
+          }),
           `Instance role: ${bridge.role}${s.peers ? `, ${s.peers} peer(s)` : ""}`,
           `Jobs in queue: ${s.jobsInQueue}`,
           `Full-size mode: ${config.fullSize}`,
@@ -142,22 +158,23 @@ export function registerTools(server, { bridge, getConfig, log }) {
   );
 
   server.registerTool(
-    "diagnose_gemini_page",
+    "diagnose_page",
     {
-      title: "Diagnose Gemini page",
+      title: "Diagnose provider page",
       description:
-        "Debugging aid: reports which CSS selectors match on the bridge's Gemini tab and describes the latest response (images, buttons). " +
-        "Use it when generation fails or images come back at the wrong size, then adjust selectors.json.",
-      inputSchema: {},
+        "Debugging aid: reports which CSS selectors match on PAB's tab for a provider and describes the latest response (images, buttons). " +
+        "Use it when generation fails or images come back at the wrong size, then adjust that provider's file in server/selectors/.",
+      inputSchema: { provider: providerArg(startup) },
     },
-    async () => {
+    async (args) => {
       const config = getConfig();
+      const provider = providerById(args.provider || config.defaultProvider);
       try {
-        const selectors = await loadSelectors(config.selectorsFile, log);
-        const report = await bridge.call("diagnose", { selectors }, { timeout: 15_000 });
+        const selectors = await loadSelectors(config.providers[provider.id].selectorsFile, log);
+        const report = await bridge.call("diagnose", { provider: provider.id, selectors }, { timeout: 15_000 });
         return { content: [{ type: "text", text: JSON.stringify(report, null, 2) }] };
       } catch (e) {
-        return errorResult(e.message);
+        return errorResult(`${provider.name}: ${e.message}`);
       }
     }
   );

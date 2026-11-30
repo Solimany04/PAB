@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createConfigStore, loadConfig, SERVER_VERSION } from "./config.js";
+import { loadConfig, createConfigStore, SERVER_VERSION } from "./config.js";
 import { createLogger } from "./logger.js";
 import { Bridge } from "./bridge.js";
 import { registerTools } from "./tools.js";
@@ -11,7 +11,7 @@ const store = createConfigStore(process.env, { log });
 const config = store.get();
 
 const bridge = new Bridge({ port: config.port, extensionId: config.extensionId, log });
-const server = new McpServer({ name: "gemini-bridge", version: SERVER_VERSION });
+const server = new McpServer({ name: "pab", version: SERVER_VERSION });
 registerTools(server, { bridge, getConfig: store.get, log });
 
 let shuttingDown = false;

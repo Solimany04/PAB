@@ -5,12 +5,13 @@
 // or with an environment variable. Precedence: environment > config file > default.
 //
 // The schema is provider-aware: server-wide settings live under "server", and each image
-// provider (Gemini today, more later) gets its own section under "providers.<id>".
+// provider (see providers.js) gets its own section under "providers.<id>".
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { PROVIDERS as PROVIDER_LIST, PROVIDER_IDS, DEFAULT_PROVIDER } from "./providers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,7 +47,11 @@ const SERVER = {
   description: "Shared by every provider.",
   fields: [
     {
-      key: "outputDir", type: "path", label: "Output folder", default: path.join(os.homedir(), "Pictures", "gemini-mcp"),
+      key: "defaultProvider", type: "enum", label: "Default provider", default: DEFAULT_PROVIDER, options: PROVIDER_IDS,
+      env: ["PAB_DEFAULT_PROVIDER"], help: "Site used when a request doesn't name one.",
+    },
+    {
+      key: "outputDir", type: "path", label: "Output folder", default: path.join(os.homedir(), "Pictures", "pab"),
       env: ["PAB_OUTPUT_DIR", "GEMINI_OUTPUT_DIR"], help: "Where generated images are saved. A leading ~ means your home folder.",
     },
     {
@@ -72,24 +77,37 @@ const SERVER = {
   ],
 };
 
-/** @type {Section[]} */
-const PROVIDERS = [
-  {
-    id: "gemini",
-    label: "Gemini",
-    description: "gemini.google.com through the browser extension.",
+const FULL_SIZE_HELP = {
+  download: "download: the site's best full-size method (its own download button, or the original file it displays).",
+  url: "url: original-size image URL only.",
+  off: "off: the displayed image.",
+};
+
+/** One settings section per provider, generated from providers.js. */
+const providerSection = ({ id, name, home }) => {
+  const ENV = id.toUpperCase();
+  const legacy = id === "gemini";
+  return {
+    id,
+    label: name,
+    description: `${new URL(home).host} through the browser extension.`,
     fields: [
       {
         key: "fullSize", type: "enum", label: "Full-size capture", default: "download", options: FULL_SIZE_MODES,
-        env: ["PAB_FULL_SIZE", "GEMINI_FULL_SIZE"], help: "download: Gemini's own full-size button. url: original-size image URL only. off: the displayed image.",
+        env: [`PAB_${ENV}_FULL_SIZE`, "PAB_FULL_SIZE", ...(legacy ? ["GEMINI_FULL_SIZE"] : [])],
+        help: Object.values(FULL_SIZE_HELP).join(" "),
       },
       {
-        key: "selectorsFile", type: "path", label: "Selectors file", default: path.join(here, "..", "selectors.json"),
-        env: ["GEMINI_SELECTORS_FILE"], advanced: true, help: "CSS selectors for Gemini's page. Re-read on every request.",
+        key: "selectorsFile", type: "path", label: "Selectors file", default: path.join(here, "..", "selectors", `${id}.json`),
+        env: [`PAB_${ENV}_SELECTORS_FILE`, ...(legacy ? ["GEMINI_SELECTORS_FILE"] : [])], advanced: true,
+        help: `CSS selectors for ${name}'s page. Re-read on every request.`,
       },
     ],
-  },
-];
+  };
+};
+
+/** @type {Section[]} */
+const PROVIDERS = PROVIDER_LIST.map(providerSection);
 
 /** Registers settings for another provider. Adapters call this at import time. */
 export function registerProvider(section) {

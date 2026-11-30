@@ -127,3 +127,36 @@ test("times out with a clear error", async (t) => {
   t.after(() => ext.close());
   await assert.rejects(hub.call("generate", {}, { timeout: 100 }), (e) => e.code === "TIMEOUT");
 });
+
+test("jobs for different providers run in parallel, same provider in order", async (t) => {
+  const port = await freePort();
+  const hub = new Bridge({ port });
+  t.after(() => hub.close());
+  await hub.start();
+
+  const running = new Map();
+  let maxSameProvider = 0, maxTotal = 0;
+  const ext = await fakeExtension(port, {
+    generate: async ({ provider }) => {
+      running.set(provider, (running.get(provider) || 0) + 1);
+      maxSameProvider = Math.max(maxSameProvider, running.get(provider));
+      maxTotal = Math.max(maxTotal, [...running.values()].reduce((a, b) => a + b, 0));
+      await sleep(80);
+      running.set(provider, running.get(provider) - 1);
+      return { provider };
+    },
+  });
+  t.after(() => ext.close());
+
+  const stages = [];
+  const results = await Promise.all([
+    hub.call("generate", { provider: "gemini" }),
+    hub.call("generate", { provider: "chatgpt" }),
+    hub.call("generate", { provider: "gemini" }, { onProgress: (s) => stages.push(s) }),
+  ]);
+  assert.deepEqual(results.map((r) => r.provider), ["gemini", "chatgpt", "gemini"]);
+  assert.equal(maxSameProvider, 1);
+  assert.equal(maxTotal, 2);
+  assert.deepEqual(stages, ["Queued behind 1 job(s)"]);
+  assert.equal(hub.queued, 0);
+});

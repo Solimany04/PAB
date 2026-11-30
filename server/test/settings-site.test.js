@@ -87,7 +87,7 @@ test("bridge status reports a running hub and its extension", async (t) => {
   const bridge = new Bridge({ port });
   await bridge.start();
   t.after(() => bridge.close());
-  const ext = await fakeExtension(port, { status: async () => ({ geminiTab: null }) });
+  const ext = await fakeExtension(port, { status: async () => ({ tabs: {} }) });
   t.after(() => ext.close());
   const b = await (await call("GET", "/api/bridge")).json();
   assert.equal(b.running, true);

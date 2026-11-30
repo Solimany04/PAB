@@ -35,7 +35,7 @@ export function probeBridge(port, timeout = 2500) {
     const done = (v) => { clearTimeout(timer); try { ws?.terminate(); } catch {} resolve(v); };
     const timer = setTimeout(() => done(null), timeout);
     try {
-      ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { "x-gemini-bridge-peer": "1" } });
+      ws = new WebSocket(`ws://127.0.0.1:${port}`, { headers: { "x-pab-peer": "1" } });
     } catch { return done(null); }
     ws.on("open", () => ws.send(JSON.stringify({ type: "request", id: "settings-probe", action: "status", params: {}, timeout })));
     ws.on("message", (raw) => {

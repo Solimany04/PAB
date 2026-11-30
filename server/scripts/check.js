@@ -13,6 +13,7 @@ for (const dir of dirs) {
     count++;
   }
 }
+for (const f of fs.readdirSync(path.join(root, "selectors"))) JSON.parse(fs.readFileSync(path.join(root, "selectors", f), "utf8"));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "..", "extension", "manifest.json"), "utf8"));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 if (manifest.version !== pkg.version) {

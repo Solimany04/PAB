@@ -1,0 +1,60 @@
+{
+  "$comment": "CSS selectors for Google Gemini (https://gemini.google.com/app), tried in order. Re-read on every request, so edits apply without restarting. Run the diagnose_page tool to see which ones match.",
+  "input": [
+    "rich-textarea .ql-editor[contenteditable=\"true\"]",
+    "div.ql-editor[contenteditable=\"true\"]",
+    "[contenteditable=\"true\"][role=\"textbox\"]",
+    "textarea"
+  ],
+  "send": [
+    "button.send-button:not([disabled])",
+    "button[aria-label*=\"Send\" i]:not([disabled])",
+    "button[data-test-id=\"send-button\"]:not([disabled])"
+  ],
+  "stop": [
+    "button[aria-label*=\"Stop\" i]",
+    "button.stop"
+  ],
+  "response": [
+    "model-response",
+    "[data-test-id=\"model-response\"]",
+    ".model-response"
+  ],
+  "responseImages": [
+    "generated-image img",
+    "single-image img",
+    ".generated-image img",
+    "img.image"
+  ],
+  "imageContainer": [
+    "generated-image",
+    "single-image",
+    ".generated-image",
+    ".image-container"
+  ],
+  "downloadButton": [
+    "button[data-test-id=\"download-generated-image-button\"]",
+    "button[aria-label*=\"full size\" i]",
+    "button[aria-label*=\"Download\" i]",
+    "[mattooltip*=\"Download\" i]"
+  ],
+  "loading": [
+    "[role=\"progressbar\"]",
+    "mat-spinner",
+    ".loading",
+    ".image-loading",
+    "processing-state"
+  ],
+  "uploadPreview": [
+    "uploader-file-preview",
+    "[data-test-id=\"file-preview\"]",
+    ".file-preview-container",
+    ".attachment-preview img"
+  ],
+  "fileInput": [
+    "input[type=\"file\"]"
+  ],
+  "signedOut": [
+    "a[href*=\"accounts.google.com/ServiceLogin\"]"
+  ]
+}

@@ -59,3 +59,20 @@ jobs:
           if ($entry.command -ne "$env:PAB_INSTALL_DIR\runtime\node.exe") { throw "unexpected command: $($entry.command)" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer\windows\setup.ps1 --uninstall --yes
           if (Test-Path $env:PAB_INSTALL_DIR) { throw "install folder was not removed" }
+
+  browser:
+    name: Content script (simulated provider pages)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node --test test/content.browser.test.js

@@ -1,4 +1,4 @@
-# Gemini Bridge
+# PAB - Personal Account GenAI Bridge
 
 [![CI](https://github.com/Solimany04/PAB/actions/workflows/ci.yml/badge.svg)](https://github.com/Solimany04/PAB/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -6,26 +6,38 @@
 ![Manifest V3](https://img.shields.io/badge/extension-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)
 ![MCP](https://img.shields.io/badge/protocol-MCP-6E56CF)
 
-An [MCP](https://modelcontextprotocol.io) server plus a Chromium browser extension that let AI assistants such as Claude generate and edit images with a **Gemini web subscription**. Gemini consumer plans have no API, so the bridge drives a signed-in `gemini.google.com` tab and returns the full-resolution result to the assistant.
+An [MCP](https://modelcontextprotocol.io) server plus a Chromium browser extension that let AI assistants such as Claude generate and edit images with **the image generators you already pay for on the web**: Google Gemini, ChatGPT, Microsoft Copilot and Grok. Their consumer plans have no API and no MCP server, so PAB drives a signed-in tab of the site and returns the full-resolution result to the assistant.
 
 ```
-"Make a 4:5 product shot of this blanket on a linen sofa"
+"Make a 4:5 product shot of this blanket on a linen sofa, with ChatGPT"
         │
-   Claude ──MCP/stdio──▶ gemini-bridge server ──WebSocket──▶ browser extension ──▶ gemini.google.com
-        ◀── file path + 2048×2560 PNG preview ◀──────────────────────────────────────┘
+   Claude ──MCP/stdio──▶ PAB server ──WebSocket──▶ browser extension ──▶ chatgpt.com / gemini.google.com / ...
+        ◀── file path + full-size PNG preview ◀─────────────────────────────────────┘
 ```
+
+## Supported sites
+
+| Provider | `provider` id | Site | Full-size capture | Status |
+|---|---|---|---|---|
+| Google Gemini | `gemini` | gemini.google.com | Clicks *Download full size* and intercepts the download | Verified live |
+| ChatGPT | `chatgpt` | chatgpt.com | Reads the original file the page displays | Beta |
+| Microsoft Copilot | `copilot` | copilot.microsoft.com | Download button, then the un-resized Bing image URL | Beta |
+| Grok | `grok` | grok.com | Reads the original files the page displays | Beta |
+
+*Beta* providers pass the automated tests against simulated versions of their pages, but haven't been confirmed against the live site yet. If one fails, run `diagnose_page` with that provider and adjust its file in `server/selectors/` (no restart needed). Adding a site is one entry in [`extension/providers.js`](extension/providers.js); see [Adding a provider](#adding-a-provider).
 
 ## Features
 
-- **Three MCP tools**: `generate_image` (text-to-image, reference-image edits, multi-turn refinement), `gemini_bridge_status`, `diagnose_gemini_page`.
-- **Full-resolution output**: clicks Gemini's own *Download full size* control and intercepts the download through `chrome.downloads`. If that fails, it requests the original-size image URL, and as a last resort uses the displayed image. Each result reports its pixel size and which method produced it.
+- **Several providers, one tool**: `generate_image` takes an optional `provider`; the default is configurable. Text-to-image, reference-image edits and multi-turn refinement work the same way on every site.
+- **Provider/adapter design**: each site is a data entry (URLs, selectors, capture strategy) in a shared registry. One generic content script does the automation, so a provider has no code of its own.
+- **Full-resolution output**: per provider, either clicks the site's own download control and intercepts it through `chrome.downloads`, or reads the original file the page displays. Fallbacks: an original-size URL rewrite, then the displayed image. Each result reports its pixel size and which method produced it.
 - **Robust to multiple server instances**: MCP clients may spawn the server more than once. Instances elect a *hub* (the one that binds the port); the rest become *peers* that relay through it, and a peer takes over automatically if the hub exits.
-- **Serialized job queue** across all instances, since there is one Gemini tab.
-- **Live progress** through MCP `notifications/progress` ("Attaching reference image", "Gemini is generating", "Fetching full-size image").
-- **Hot-reloadable selectors**: Gemini's DOM selectors live in `server/selectors.json` and are re-read on every request, so a UI change on Google's side is fixed without rebuilding or reloading anything. `diagnose_gemini_page` shows which selectors match.
+- **Per-provider job queues** across all instances: one tab per site, so jobs for the same site run in order while different sites run in parallel.
+- **Live progress** through MCP `notifications/progress` ("Attaching reference image", "ChatGPT is generating", "Fetching full-size image").
+- **Hot-reloadable selectors**: each site's DOM selectors live in `server/selectors/<provider>.json` and are re-read on every request, so a UI change on a site is fixed without rebuilding or reloading anything. `diagnose_page` shows which selectors match.
 - **Locked-down local transport**: listens on `127.0.0.1` only, accepts browser connections only from `chrome-extension://` origins (optionally pinned to one extension ID), so web pages can't connect.
-- **MV3-safe**: heartbeats keep the service worker alive, connections reconnect on their own, stale sockets are detected, and the Gemini tab is protected from auto-discard.
-- **Tested**: unit, integration and end-to-end tests (a real MCP client talks to the server process, which talks to a simulated extension), run in CI on Linux and Windows.
+- **MV3-safe**: heartbeats keep the service worker alive, connections reconnect on their own, stale sockets are detected, and provider tabs are protected from auto-discard.
+- **Tested**: unit, integration and end-to-end tests (a real MCP client talks to the server process, which talks to a simulated extension), plus browser tests that run the real content script in Chromium against simulated pages of every provider. CI runs on Linux and Windows.
 
 ## Architecture
 
@@ -35,21 +47,26 @@ sequenceDiagram
     participant S as MCP server (hub)
     participant P as MCP server (peer, optional)
     participant E as Extension service worker
-    participant G as Gemini tab (content script)
+    participant G as Provider tab (content script)
 
-    C->>S: tools/call generate_image
+    C->>S: tools/call generate_image {provider}
     Note over P,S: a second instance relays through the hub
-    S->>E: {type: request, action: generate}
-    E->>G: open/reuse pinned tab, send job
+    S->>S: queue per provider, load selectors/<provider>.json
+    S->>E: {type: request, action: generate, params.provider}
+    E->>G: open/reuse the provider's pinned tab, send job
     G->>G: paste references, type prompt, send
     G-->>E: progress
     E-->>S: progress
     S-->>C: notifications/progress
     G->>G: wait until the image is stable
-    G->>E: captureDownload
-    G->>G: click "Download full size"
-    E->>E: intercept and cancel the download, keep its URL
-    E->>E: fetch image bytes
+    alt capture strategy "download"
+        G->>E: captureDownload
+        G->>G: click the site's download button
+        E->>E: intercept and cancel the download, keep its URL
+    else capture strategy "src"
+        G->>G: read the original file the page displays
+    end
+    E->>E: fetch image bytes if needed
     E-->>S: {type: response, images[]}
     S->>S: detect format and size, save file
     S-->>C: file paths + preview image
@@ -59,17 +76,20 @@ sequenceDiagram
 |---|---|---|
 | MCP entry | `server/src/main.js` | stdio transport, lifecycle, clean shutdown when the client goes away |
 | Bridge | `server/src/bridge.js` | WebSocket hub/peer election, request routing, queue, heartbeats, timeouts |
-| Tools | `server/src/tools.js` | Tool schemas (zod), prompt building, saving files, progress |
+| Tools | `server/src/tools.js` | Tool schemas (zod), provider routing, prompt building, saving files, progress |
+| Providers | `server/src/providers.js` | Provider ids and names exposed to MCP clients |
+| Selectors | `server/selectors/*.json` | Per-provider DOM selector overrides, hot-reloaded |
 | Images | `server/src/images.js` | Header-only PNG/JPEG/WebP/GIF size detection, reference loading |
-| Service worker | `extension/background.js` | Server connection, tab management, download interception, image fetching |
-| Content script | `extension/content.js` | DOM automation on gemini.google.com, completion detection, diagnostics |
+| Provider registry | `extension/providers.js` | One entry per site: URLs, sign-in detection, capture strategy, default selectors |
+| Service worker | `extension/background.js` | Server connection, one pinned tab per provider, download interception, image fetching |
+| Content script | `extension/content.js` | Generic DOM automation for every provider, completion detection, diagnostics |
 | Page hook | `extension/page-hook.js` | Delays `URL.revokeObjectURL` so intercepted blob downloads stay readable |
 
 The wire protocol is documented in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Setup
 
-Requirements: Windows, macOS or Linux, Chrome or Edge 116+, Claude Desktop, and a Google account signed in to Gemini. Node.js is installed for you on Windows if it is missing.
+Requirements: Windows, macOS or Linux, Chrome or Edge 116+, Claude Desktop, and an account signed in to at least one supported site in that browser. Node.js is installed for you on Windows if it is missing.
 
 ### Windows (one click)
 
@@ -123,32 +143,38 @@ Nothing needs configuring: every setting has a working default. To change someth
 - run `npm run settings` in `server/` to open a local settings page (see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)), which saves to the optional file `~/.pab/config.json`, or
 - set environment variables in the MCP client config's `"env"` block. These win over the file.
 
-Each variable also has a `PAB_` name (`PAB_OUTPUT_DIR`, `PAB_FULL_SIZE`, `PAB_TIMEOUT_MS`, `PAB_PORT`, `PAB_EXTENSION_ID`, `PAB_MAX_INLINE_BYTES`); the `GEMINI_` names below keep working.
-
 | Variable | Default | Purpose |
 |---|---|---|
-| `GEMINI_OUTPUT_DIR` | `~/Pictures/gemini-mcp` | Where images are saved |
-| `GEMINI_FULL_SIZE` | `download` | `download` (Gemini's full-size button), `url` (original-size URL only), `off` (displayed image) |
-| `GEMINI_TIMEOUT_MS` | `300000` | Per-job timeout |
-| `GEMINI_BRIDGE_PORT` | `8765` | Local WebSocket port (match it in the extension popup) |
-| `GEMINI_EXTENSION_ID` | unset | Only accept this extension ID |
-| `GEMINI_SELECTORS_FILE` | `server/selectors.json` | Selector overrides |
-| `GEMINI_MAX_INLINE_BYTES` | `3500000` | Largest preview returned inline to the client |
+| `PAB_DEFAULT_PROVIDER` | `gemini` | Provider used when `generate_image` doesn't name one |
+| `PAB_OUTPUT_DIR` | `~/Pictures/pab` | Where images are saved |
+| `PAB_FULL_SIZE` | `download` | `download` (the provider's best full-size method), `url` (original-size URL only), `off` (displayed image). `PAB_<PROVIDER>_FULL_SIZE` (for example `PAB_CHATGPT_FULL_SIZE`) sets it for one provider |
+| `PAB_TIMEOUT_MS` | `300000` | Per-job timeout |
+| `PAB_PORT` | `8765` | Local WebSocket port (match it in the extension popup) |
+| `PAB_EXTENSION_ID` | unset | Only accept this extension ID |
+| `PAB_<PROVIDER>_SELECTORS_FILE` | `server/selectors/<provider>.json` | Selector overrides for one provider |
+| `PAB_MAX_INLINE_BYTES` | `3500000` | Largest preview returned inline to the client |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent` (logs go to stderr) |
+
+The v1 names (`GEMINI_OUTPUT_DIR`, `GEMINI_FULL_SIZE`, `GEMINI_TIMEOUT_MS`, `GEMINI_BRIDGE_PORT`, `GEMINI_EXTENSION_ID`, `GEMINI_SELECTORS_FILE`, `GEMINI_MAX_INLINE_BYTES`) are still read when the `PAB_` name isn't set.
 
 ## Tools
 
 | Tool | Arguments |
 |---|---|
-| `generate_image` | `prompt` (required), `reference_images[]` (local paths), `aspect_ratio`, `new_chat` (default `true`), `raw_prompt`, `output_dir`, `filename_prefix` |
-| `gemini_bridge_status` | none |
-| `diagnose_gemini_page` | none. Returns selector match counts and a description of the last response's images and buttons |
+| `generate_image` | `prompt` (required), `provider` (`gemini`, `chatgpt`, `copilot`, `grok`), `reference_images[]` (local paths), `aspect_ratio`, `new_chat` (default `true`), `raw_prompt`, `output_dir`, `filename_prefix` |
+| `bridge_status` | none. Shows the extension connection, every provider and whether its tab is open |
+| `diagnose_page` | `provider`. Returns selector match counts and a description of the last response's images and buttons |
+
+You can also just ask: "Generate this with ChatGPT" or "Use Grok for these" and the assistant passes `provider`.
 
 ## Development
 
 ```bash
 cd server
-npm test        # 22 tests: unit, bridge integration, MCP end-to-end
+npm test        # 44 tests: unit, bridge integration, MCP end-to-end, provider registry,
+                # and content-script tests in Chromium (skipped if Playwright's Chromium is missing:
+                # npx playwright install chromium)
+npm run sync-selectors  # regenerate server/selectors/*.json after changing extension/providers.js
 npm run check   # syntax-checks server + extension, checks versions match
 
 cd ../installer
@@ -165,16 +191,27 @@ CI runs both on Node 20 and 22, on Ubuntu and Windows ([.github/workflows/ci.yml
 |---|---|
 | Popup shows red / "not reachable" | The MCP client isn't running the server. Open it and check its MCP server list |
 | `EXT_NOT_CONNECTED` | Extension disabled or the browser is closed |
-| Prompt box or send button not found | Gemini changed its UI. Run `diagnose_gemini_page`, then update `selectors.json` |
-| Images come back `via displayed` at low resolution | Run `diagnose_gemini_page` after a generation and check `downloadButton` matches |
+| "asked you to sign in" / "looks like you're signed out" | Sign in to that site in the same browser profile the extension runs in |
+| Prompt box or send button not found | The site changed its UI. Run `diagnose_page` with that provider, then update `server/selectors/<provider>.json` |
+| Images come back `via displayed` at low resolution | Run `diagnose_page` after a generation and check `downloadButton` (or `responseImages`) matches |
+| The site answers with text instead of an image | Some sites need an image-capable plan or mode (for example ChatGPT's image tool or Grok's Imagine). Make sure image generation works when you try it by hand |
 | Browser asks where to save the file | Turn off "Ask where to save each file" so downloads can be intercepted silently |
 
 ## Roadmap
 
-- More providers: other image generators that are only available through a personal web account, such as ChatGPT.
+- Confirm the beta providers live and add more (Meta AI, Bing Image Creator, Ideogram's web app).
 - Publish the extension to the Edge Add-ons and Chrome Web Store, so setup needs no manual extension step.
 - Model and quality selection (for example Gemini's higher-resolution modes).
 - Batch generation.
+
+## Adding a provider
+
+1. Add an entry to `PROVIDERS` in [`extension/providers.js`](extension/providers.js): `home` URL, a `match` pattern, sign-in detection, which downloads belong to the site, the capture strategy (`download` or `src`), and the selector lists (`input`, `send`, `stop`, `response`, `responseImages`, `downloadButton`, `loading`, `uploadPreview`, `fileInput`, `signedOut`).
+2. Add the site to `host_permissions` and both `content_scripts` entries in `extension/manifest.json`.
+3. Add it to [`server/src/providers.js`](server/src/providers.js) and run `npm run sync-selectors`.
+4. Add a simulated page for it in `server/test/content.browser.test.js`.
+
+`npm test` fails if any of these drift apart.
 
 ## Contributing
 
@@ -182,7 +219,7 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the develo
 
 ## Limitations and terms of use
 
-This is a personal productivity tool. It automates the regular Gemini web interface with the user's own account and session, at human-like volume, one job at a time. Google's terms don't cover automated use of the consumer product, and its UI can change without notice. Use it at your own discretion. It is not affiliated with Google or Anthropic.
+This is a personal productivity tool. It automates the regular web interface of each site with the user's own account and session, at human-like volume, one job at a time per site. The providers' terms don't cover automated use of their consumer products, and their UIs can change without notice. Use it at your own discretion and within each site's usage limits. It is not affiliated with Google, OpenAI, Microsoft, xAI or Anthropic.
 
 ## License
 

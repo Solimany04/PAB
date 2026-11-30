@@ -4,7 +4,7 @@ const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 99 };
  * Minimal leveled logger. Writes to stderr because stdout carries the MCP protocol.
  * @param {keyof typeof LEVELS | string} level
  */
-export function createLogger(level = "info", scope = "gemini-bridge") {
+export function createLogger(level = "info", scope = "pab") {
   const min = LEVELS[level] ?? LEVELS.info;
   const write = (lvl, args) => {
     if (LEVELS[lvl] < min) return;

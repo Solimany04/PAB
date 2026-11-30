@@ -7,7 +7,7 @@
 <body>
   <header>
     <img src="icons/32.png" alt="" width="20" height="20">
-    <h1>Gemini Bridge</h1>
+    <h1>PAB</h1>
     <span id="version" class="muted"></span>
   </header>
 
@@ -23,6 +23,12 @@
   <div id="err" class="err"></div>
 
   <section class="row">
+    <label for="provider">Open site</label>
+    <select id="provider"></select>
+    <button id="open">Open</button>
+  </section>
+
+  <section class="row">
     <label for="port">Server port</label>
     <input id="port" type="number" min="1" max="65535">
     <button id="save">Save</button>
@@ -30,7 +36,6 @@
 
   <section class="row">
     <button id="reconnect">Reconnect</button>
-    <button id="open">Open Gemini tab</button>
   </section>
 
   <script src="popup.js"></script>

@@ -1,0 +1,55 @@
+{
+  "$comment": "CSS selectors for ChatGPT (https://chatgpt.com/), tried in order. Re-read on every request, so edits apply without restarting. Run the diagnose_page tool to see which ones match.",
+  "input": [
+    "#prompt-textarea[contenteditable=\"true\"]",
+    "div.ProseMirror[contenteditable=\"true\"]",
+    "textarea#prompt-textarea",
+    "textarea[placeholder]"
+  ],
+  "send": [
+    "button[data-testid=\"send-button\"]:not([disabled])",
+    "#composer-submit-button:not([disabled])",
+    "button[aria-label*=\"Send\" i]:not([disabled])"
+  ],
+  "stop": [
+    "button[data-testid=\"stop-button\"]",
+    "button[aria-label*=\"Stop\" i]"
+  ],
+  "response": [
+    "article[data-turn=\"assistant\"]",
+    "[data-message-author-role=\"assistant\"]"
+  ],
+  "turn": [
+    "article[data-turn=\"assistant\"]",
+    "article[data-testid^=\"conversation-turn\"]"
+  ],
+  "responseImages": [
+    "img[alt*=\"Generated image\" i]",
+    "img[src*=\"/backend-api/estuary/content\"]",
+    "img[src*=\"oaiusercontent.com\"]"
+  ],
+  "imageContainer": [
+    "[class*=\"group/imagegen-image\"]",
+    "figure",
+    "div.relative"
+  ],
+  "downloadButton": [
+    "button[aria-label*=\"Download\" i]"
+  ],
+  "loading": [
+    "[class*=\"loading-shimmer\"]",
+    "[role=\"progressbar\"]"
+  ],
+  "uploadPreview": [
+    "[data-testid*=\"attachment\" i]",
+    "button[aria-label*=\"Remove file\" i]",
+    "div[class*=\"file-tile\"]"
+  ],
+  "fileInput": [
+    "input[type=\"file\"]"
+  ],
+  "signedOut": [
+    "button[data-testid=\"login-button\"]",
+    "a[href*=\"/auth/login\"]"
+  ]
+}

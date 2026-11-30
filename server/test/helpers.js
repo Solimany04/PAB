@@ -22,7 +22,7 @@ export const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
  * Fake browser extension. `handlers[action](params, ctx)` returns the result or throws.
  * ctx.progress(stage) sends a progress message.
  */
-export async function fakeExtension(port, handlers = {}, { origin = "chrome-extension://testextension", protocol = 2 } = {}) {
+export async function fakeExtension(port, handlers = {}, { origin = "chrome-extension://testextension", protocol = 3 } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin });
   const received = [];
   ws.on("message", async (raw) => {
@@ -41,7 +41,7 @@ export async function fakeExtension(port, handlers = {}, { origin = "chrome-exte
     }
   });
   await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
-  ws.send(JSON.stringify({ type: "hello", version: "test", protocol, browser: "TestBrowser" }));
+  ws.send(JSON.stringify({ type: "hello", version: "test", protocol, browser: "TestBrowser", providers: ["gemini", "chatgpt", "copilot", "grok"] }));
   await sleep(50);
   return { ws, received, close: () => ws.close() };
 }

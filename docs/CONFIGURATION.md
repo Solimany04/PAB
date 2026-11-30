@@ -10,7 +10,7 @@ Each setting is resolved in this order, first match wins:
 2. **Config file**, `~/.pab/config.json` by default. Set `PAB_CONFIG` to use another path.
 3. **Built-in default.**
 
-An invalid value is skipped with a warning (shown by `gemini_bridge_status` and on the settings page) and the next layer is used, so a typo can't stop the server from starting.
+An invalid value is skipped with a warning (shown by `bridge_status` and on the settings page) and the next layer is used, so a typo can't stop the server from starting.
 
 ## Settings page
 
@@ -47,17 +47,20 @@ The file holds only overrides. A minimal example:
 
 | Key | Env vars | Default | Restart |
 |---|---|---|---|
-| `server.outputDir` | `PAB_OUTPUT_DIR`, `GEMINI_OUTPUT_DIR` | `~/Pictures/gemini-mcp` | no |
+| `server.defaultProvider` | `PAB_DEFAULT_PROVIDER` | `gemini` | no |
+| `server.outputDir` | `PAB_OUTPUT_DIR`, `GEMINI_OUTPUT_DIR` | `~/Pictures/pab` | no |
 | `server.timeoutMs` | `PAB_TIMEOUT_MS`, `GEMINI_TIMEOUT_MS` | `300000` | no |
 | `server.port` | `PAB_PORT`, `GEMINI_BRIDGE_PORT` | `8765` | yes |
 | `server.maxInlineBytes` | `PAB_MAX_INLINE_BYTES`, `GEMINI_MAX_INLINE_BYTES` | `3500000` | no |
 | `server.extensionId` | `PAB_EXTENSION_ID`, `GEMINI_EXTENSION_ID` | unset | yes |
 | `server.logLevel` | `LOG_LEVEL` | `info` | yes |
-| `providers.gemini.fullSize` | `PAB_FULL_SIZE`, `GEMINI_FULL_SIZE` | `download` | no |
-| `providers.gemini.selectorsFile` | `GEMINI_SELECTORS_FILE` | `server/selectors.json` | no |
+| `providers.<id>.fullSize` | `PAB_<ID>_FULL_SIZE`, `PAB_FULL_SIZE` (Gemini also `GEMINI_FULL_SIZE`) | `download` | no |
+| `providers.<id>.selectorsFile` | `PAB_<ID>_SELECTORS_FILE` (Gemini also `GEMINI_SELECTORS_FILE`) | `server/selectors/<id>.json` | no |
+
+`<id>` is one of `gemini`, `chatgpt`, `copilot`, `grok` (upper case in env var names, for example `PAB_GROK_FULL_SIZE`). The settings page shows one section per provider.
 
 Sections the current version doesn't know about (for example a provider added in a later version) are kept untouched when the page saves.
 
 ## Adding settings
 
-Settings are declared once, in the schema in `server/src/settings.js` (key, type, label, help, default, env vars, restart flag). Validation, the config file, `loadConfig()` and the settings page all read that schema, so a new field needs no UI code. A provider adapter adds its own section with `registerProvider({ id, label, description, fields })`.
+Settings are declared once, in the schema in `server/src/settings.js` (key, type, label, help, default, env vars, restart flag). Validation, the config file, `loadConfig()` and the settings page all read that schema, so a new field needs no UI code. Each provider in `server/src/providers.js` gets a `providers.<id>` section automatically; extra fields can be added with `registerProvider({ id, label, description, fields })`.

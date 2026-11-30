@@ -9,7 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8"));
 
 /** Version of the JSON message protocol shared with the extension. Bump on breaking changes. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const SERVER_VERSION = pkg.version;
 
 /**
@@ -23,7 +23,7 @@ export function loadConfig(env = process.env, { file = configPath(env) } = {}) {
   const { values, sources, warnings } = resolveSettings({ env, fileData: read.data });
   if (read.error) warnings.unshift(read.error);
   const s = values.server;
-  const gemini = values.providers.gemini;
+  const preferred = values.providers[s.defaultProvider];
   return {
     port: s.port,
     outputDir: s.outputDir,
@@ -31,8 +31,9 @@ export function loadConfig(env = process.env, { file = configPath(env) } = {}) {
     maxInlineBytes: s.maxInlineBytes,
     extensionId: s.extensionId,
     logLevel: s.logLevel,
-    fullSize: gemini.fullSize,
-    selectorsFile: gemini.selectorsFile,
+    defaultProvider: s.defaultProvider,
+    /** Full-size mode of the default provider (each provider has its own in `providers`). */
+    fullSize: preferred.fullSize,
     providers: values.providers,
     configFile: file,
     configFileExists: read.exists,

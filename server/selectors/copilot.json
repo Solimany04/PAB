@@ -1,0 +1,56 @@
+{
+  "$comment": "CSS selectors for Microsoft Copilot (https://copilot.microsoft.com/), tried in order. Re-read on every request, so edits apply without restarting. Run the diagnose_page tool to see which ones match.",
+  "input": [
+    "textarea#userInput",
+    "textarea[data-testid=\"composer-input\"]",
+    "textarea[placeholder*=\"Message\" i]",
+    "textarea"
+  ],
+  "send": [
+    "button[data-testid=\"submit-button\"]:not([disabled])",
+    "button[aria-label*=\"Submit\" i]:not([disabled])",
+    "button[title*=\"Submit\" i]:not([disabled])",
+    "button[aria-label*=\"Send\" i]:not([disabled])"
+  ],
+  "stop": [
+    "button[data-testid=\"stop-button\"]",
+    "button[aria-label*=\"Stop\" i]",
+    "button[aria-label*=\"Interrupt\" i]"
+  ],
+  "response": [
+    "[data-content=\"ai-message\"]",
+    "[data-testid*=\"ai-message\" i]",
+    "div[class*=\"ai-message\"]"
+  ],
+  "responseImages": [
+    "img[src*=\"bing.com/images/blob\"]",
+    "img[src*=\"/th/id/\"]",
+    "img[src*=\"bing.net/th\"]",
+    "img[alt*=\"image\" i]"
+  ],
+  "imageContainer": [
+    "figure",
+    "div[class*=\"image\" i]"
+  ],
+  "downloadButton": [
+    "button[aria-label*=\"Download\" i]",
+    "button[title*=\"Download\" i]"
+  ],
+  "loading": [
+    "[role=\"progressbar\"]",
+    "[class*=\"loading\" i]",
+    "[class*=\"shimmer\" i]"
+  ],
+  "uploadPreview": [
+    "[data-testid*=\"attachment\" i]",
+    "button[aria-label*=\"Remove\" i]",
+    "img[alt*=\"Uploaded\" i]"
+  ],
+  "fileInput": [
+    "input[type=\"file\"]"
+  ],
+  "signedOut": [
+    "button[aria-label*=\"Sign in\" i]",
+    "button[title*=\"Sign in\" i]"
+  ]
+}
