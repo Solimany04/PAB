@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1 - 2026-11-30
+
+### Fixed
+- Full-size capture no longer opens the browser's Save As dialog when "Ask where to save each file" is on (found in the first live test on Edge, where Gemini results fell back to the 1376x768 displayed copy). The page hook now takes over the site's own `<a download>` click before the browser sees it, so no download starts at all. Downloads that start another way are cancelled in `chrome.downloads.onDeterminingFilename`, before a file name or dialog is chosen, and are also recognised by the provider page that started them.
+- Full-size images on an `https:` URL are read in the page first (with the site's cookies), then by the service worker.
+
+### Added
+- Tests: the browser tests now click each simulated site's download button and check that the full-size image (2048x1536) comes back with no browser download; new service worker tests cover the download-cancel fallback with a mocked `chrome.downloads`.
+
 ## 2.0.0 - Unreleased
 
 PAB now drives several personal-account image generators, not only Gemini.

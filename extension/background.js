@@ -87,6 +87,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     case "captureDownload":
       captureNextDownload(providerOf(msg.provider), msg.timeout || 20000).then(reply);
       return true;
+    case "stopCapture":
+      stopCapture();
+      reply({ ok: true });
+      return;
     case "reconnect":
       try { ws?.close(); } catch {}
       ws = null;
@@ -207,23 +211,52 @@ async function ensureContentScript(tabId) {
 }
 
 // ---------------- full-size capture via the site's own download button ----------------
+// Fallback for downloads the page hook can't take over (see page-hook.js). The download is
+// cancelled in onDeterminingFilename, which runs before the browser picks a file name, so the
+// "Ask where to save each file" Save As dialog never opens. onCreated is a second chance for
+// browsers that skip filename determination.
+let activeCapture = null;
+
+function stopCapture(result = { error: "capture stopped" }) {
+  activeCapture?.finish(result);
+}
+
+/** Whether a download item belongs to the provider's tab (by URL, or by the page that started it). */
+const isProviderDownload = (provider, item) =>
+  provider.downloadUrl.test(item.finalUrl || item.url || "") || provider.match.test(item.referrer || "");
+
+async function discardDownload(id) {
+  await chrome.downloads.cancel(id).catch(() => {});
+  const [after] = await chrome.downloads.search({ id }).catch(() => []);
+  if (after?.state === "complete") await chrome.downloads.removeFile(id).catch(() => {});
+  await chrome.downloads.erase({ id }).catch(() => {});
+}
+
 function captureNextDownload(provider, timeout) {
+  stopCapture({ error: "replaced by a newer capture" });
   return new Promise((resolve) => {
-    const onCreated = async (item) => {
-      const url = item.finalUrl || item.url;
-      if (!provider.downloadUrl.test(url)) return; // not ours: leave the user's downloads alone
-      clearTimeout(timer);
-      chrome.downloads.onCreated.removeListener(onCreated);
-      await chrome.downloads.cancel(item.id).catch(() => {});
-      const [after] = await chrome.downloads.search({ id: item.id }).catch(() => []);
-      if (after?.state === "complete") await chrome.downloads.removeFile(item.id).catch(() => {});
-      await chrome.downloads.erase({ id: item.id }).catch(() => {});
-      resolve({ url, mime: item.mime });
+    const take = (item) => {
+      if (!isProviderDownload(provider, item)) return false; // not ours: leave the user's downloads alone
+      discardDownload(item.id);
+      finish({ url: item.finalUrl || item.url, mime: item.mime });
+      return true;
     };
-    const timer = setTimeout(() => {
+    const onDeterminingFilename = (item, suggest) => {
+      take(item);
+      suggest();
+    };
+    const onCreated = (item) => { take(item); };
+    const finish = (result) => {
+      if (activeCapture?.finish !== finish) return;
+      activeCapture = null;
+      clearTimeout(timer);
+      chrome.downloads.onDeterminingFilename.removeListener(onDeterminingFilename);
       chrome.downloads.onCreated.removeListener(onCreated);
-      resolve({ error: `${provider.name} didn't start a download` });
-    }, timeout);
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ error: `${provider.name} didn't start a download` }), timeout);
+    activeCapture = { finish };
+    chrome.downloads.onDeterminingFilename.addListener(onDeterminingFilename);
     chrome.downloads.onCreated.addListener(onCreated);
   });
 }

@@ -139,19 +139,45 @@
     return null;
   }
 
-  /** Clicks the site's own download button and intercepts the download it starts. */
+  /** Resolves with the next download the page hook (page-hook.js, MAIN world) takes over, or null. */
+  function pageDownload(timeout) {
+    return new Promise((resolve) => {
+      const done = (v) => { clearTimeout(timer); window.removeEventListener("message", onMessage); resolve(v); };
+      const onMessage = (e) => {
+        if (e.source === window && e.data?.__pab === "download" && e.data.href) done({ url: e.data.href, via: "page" });
+      };
+      const timer = setTimeout(() => done(null), timeout);
+      window.addEventListener("message", onMessage);
+      window.postMessage({ __pab: "arm", ms: timeout }, location.origin);
+    });
+  }
+
+  /**
+   * Clicks the site's own download button and takes over the download it starts, so no file is
+   * saved and no Save As dialog appears. Two layers, whichever sees it first:
+   *  - the page hook cancels the site's <a download> click and hands over its URL (no download at all);
+   *  - the service worker cancels a real browser download before its filename (and any Save As
+   *    dialog) is decided, for sites that download another way.
+   */
   async function captureViaDownload(img) {
     hover(containerOf(img));
     hover(img);
     const btn = await waitFor(() => findDownloadButton(img), 3000, 200);
     if (!btn) return null;
-    const captured = chrome.runtime.sendMessage({ type: "captureDownload", provider: PROVIDER.id, timeout: 30000 });
+    const TIMEOUT = 30000;
+    const fromPage = pageDownload(TIMEOUT);
+    const fromBrowser = chrome.runtime.sendMessage({ type: "captureDownload", provider: PROVIDER.id, timeout: TIMEOUT })
+      .then((r) => (r?.url ? { url: r.url, via: "browser" } : null), () => null);
     await sleep(150);
     btn.click();
-    const r = await captured;
+    const r = await Promise.race([
+      fromPage.then((v) => v || fromBrowser),
+      fromBrowser.then((v) => v || fromPage),
+    ]);
+    chrome.runtime.sendMessage({ type: "stopCapture" }).catch(() => {});
     if (!r?.url) return null;
     if (r.url.startsWith("blob:") || r.url.startsWith("data:")) return inlineImage(r.url, "download");
-    return { url: r.url, method: "download" };
+    try { return await inlineImage(r.url, "download"); } catch { return { url: r.url, method: "download" }; }
   }
 
   /** The displayed image is the original file: read it from the page (same origin, with cookies). */
