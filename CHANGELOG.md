@@ -29,6 +29,9 @@ PAB now drives several personal-account image generators, not only Gemini.
 - `server/selectors.json` moved to `server/selectors/gemini.json`, with one file per provider.
 - Protocol v3: requests carry `params.provider`, `hello` lists the extension's providers, `status` reports one tab per provider, and the peer header is `x-pab-peer`. Reload the extension after updating the server.
 
+### Fixed
+- Setup closes Claude Desktop before editing its config and reopens it afterwards, because Claude Desktop could write its old config back on quit (it kept launching a removed `gemini-images` entry). It also checks that the change is still there after Claude starts.
+
 ## 1.1.0 - 2026-11-30
 
 ### Added

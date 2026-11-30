@@ -323,30 +323,67 @@ function claudeDesktopRunning() {
   return false;
 }
 
-async function restartClaudeDesktop() {
-  const running = claudeDesktopRunning();
-  if (!running) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Claude Desktop keeps its config in memory and can write it back when it quits, which would undo
+ * our edit. So it is closed before the config is changed, and started again at the end.
+ * @returns {Promise<boolean>} whether Claude Desktop was running and is now closed
+ */
+async function closeClaudeDesktop() {
+  if (!claudeDesktopRunning()) return false;
+  if (!opts.restart || !(await ask("Claude Desktop is open. It has to close so its settings can be updated, and it will reopen at the end. Close it now?"))) {
+    ui.warn("Claude Desktop stays open, so it may undo this change when it quits. If Claude shows \"Server disconnected\", quit it from the system tray and run setup again.");
+    return false;
+  }
+  if (isWin) spawnSync("taskkill", ["/IM", "claude.exe", "/T", "/F"], { stdio: "ignore" });
+  else spawnSync("osascript", ["-e", 'quit app "Claude"']);
+  for (let i = 0; i < 20 && claudeDesktopRunning(); i++) await sleep(500);
+  await sleep(1000); // let it release its files
+  ui.ok("Closed Claude Desktop");
+  return true;
+}
+
+function startClaudeDesktop() {
+  if (isWin) {
+    // Get-StartApps finds both the regular and the Microsoft Store install.
+    const ps = "$a = Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1; if ($a) { Start-Process ('shell:AppsFolder\\' + $a.AppID); exit 0 } else { exit 1 }";
+    return spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { stdio: "ignore" }).status === 0;
+  }
+  if (process.platform === "darwin") return spawnSync("open", ["-a", "Claude"]).status === 0;
+  return false;
+}
+
+/** True when every Claude Desktop config still registers our server (it may have been rewritten). */
+function configStillHasServer() {
+  return claudeDesktopConfigPaths()
+    .filter((f, i) => i === 0 || fs.existsSync(f))
+    .every((f) => {
+      try {
+        const servers = parseConfig(fs.readFileSync(f, "utf8")).mcpServers || {};
+        return PRODUCT.serverKey in servers && !PRODUCT.legacyServerKeys.some((k) => k in servers);
+      } catch {
+        return false;
+      }
+    });
+}
+
+async function launchClaudeDesktop(wasOpen) {
+  if (!opts.restart || process.env.PAB_CLAUDE_CONFIG) {
     ui.info("Open Claude Desktop now. It starts the bridge on its own.");
     return;
   }
-  if (!opts.restart || !(await ask("Claude Desktop is running. Restart it now so it loads the bridge?"))) {
+  if (claudeDesktopRunning()) {
     ui.warn("Fully quit Claude Desktop (including from the system tray) and open it again.");
     return;
   }
-  if (isWin) {
-    spawnSync("taskkill", ["/IM", "claude.exe", "/T", "/F"], { stdio: "ignore" });
-    await new Promise((r) => setTimeout(r, 1500));
-    // Get-StartApps finds both the regular and the Microsoft Store install.
-    const ps = "$a = Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1; if ($a) { Start-Process ('shell:AppsFolder\\' + $a.AppID); exit 0 } else { exit 1 }";
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", ps], { stdio: "ignore" });
-    if (r.status === 0) ui.ok("Claude Desktop restarted");
-    else ui.warn("Claude Desktop was closed. Open it again from the Start menu.");
-  } else {
-    spawnSync("osascript", ["-e", 'quit app "Claude"']);
-    await new Promise((r) => setTimeout(r, 2000));
-    spawnSync("open", ["-a", "Claude"]);
-    ui.ok("Claude Desktop restarted");
+  if (!startClaudeDesktop()) {
+    ui.info(wasOpen ? "Open Claude Desktop again from the Start menu." : "Open Claude Desktop now. It starts the bridge on its own.");
+    return;
   }
+  await sleep(8000);
+  if (configStillHasServer()) ui.ok(wasOpen ? "Claude Desktop reopened with the bridge" : "Claude Desktop started with the bridge");
+  else ui.fail("Claude Desktop changed its config back. Quit it from the system tray, then run setup again.");
 }
 
 // ---------- flows ----------
@@ -371,6 +408,7 @@ async function install() {
   ui.ok(`Server answers over MCP with ${test.tools.length} tools: ${test.tools.join(", ")}`);
 
   ui.step(5, total, "Connecting to Claude");
+  const claudeWasOpen = await closeClaudeDesktop();
   configureClaudeDesktop(entryFile);
   configureClaudeCode(entryFile);
 
@@ -382,7 +420,7 @@ async function install() {
     console.log(paint("1;33", "\nSetup is done except for the extension."));
     ui.info(`Claude cannot make images until it is loaded: ${page()} -> Developer mode -> Load unpacked -> ${path.join(appDir, "extension")}`);
   }
-  await restartClaudeDesktop();
+  await launchClaudeDesktop(claudeWasOpen);
   ui.info(`Then ask Claude: "Generate an image of a lighthouse at sunset". The extension icon has no red "off" badge once it is connected.`);
   const pkg = JSON.parse(fs.readFileSync(path.join(appDir, "server", "package.json"), "utf8"));
   if (pkg.scripts?.settings) ui.info(`To change settings (port, output folder, providers), run "npm run settings" in ${path.join(appDir, "server")}.`);
@@ -392,6 +430,7 @@ async function install() {
 async function uninstall() {
   const installDir = defaultInstallDir({ dirName: PRODUCT.installDirName });
   console.log(paint("1", `\n${PRODUCT.displayName} uninstall`));
+  const claudeWasOpen = await closeClaudeDesktop();
   for (const file of claudeDesktopConfigPaths().filter(fs.existsSync)) {
     try {
       const original = fs.readFileSync(file, "utf8");
@@ -415,6 +454,7 @@ async function uninstall() {
     }
     ui.ok(`Deleted ${installDir}`);
   }
+  if (claudeWasOpen && startClaudeDesktop()) ui.ok("Reopened Claude Desktop");
   ui.info(`Remove the "${PRODUCT.extensionName}" extension from your browser's extensions page, and restart Claude Desktop.`);
 }
 
