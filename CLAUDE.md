@@ -11,6 +11,7 @@ Full details are in `README.md` (architecture and sequence diagram) and `docs/PR
 - `server/src/`: `main.js` (lifecycle), `bridge.js` (hub/peer WebSocket, queue, heartbeats), `tools.js` (MCP tools), `images.js` (header-only size sniffing), `prompt.js`, `config.js` (env vars), `logger.js` (stderr only; stdout is the MCP channel).
 - `server/selectors.json`: Gemini DOM selectors, re-read on every request (hot reload). Update this first when Gemini's UI changes.
 - `server/test/`: node:test suites (unit, bridge integration, MCP end-to-end with a fake extension). `npm test` should show 22 passing.
+- `Setup.cmd` / `Uninstall.cmd` / `setup.sh` -> `installer/windows/setup.ps1` (gets Node.js) -> `installer/setup.mjs` (does the install). Names it depends on (Claude config key `pab`, install folder) live in `installer/product.mjs`. Tests: `cd installer && node --test`. Env overrides for tests: `PAB_INSTALL_DIR`, `PAB_CLAUDE_CONFIG`, `PAB_SKIP_CLAUDE_CODE`, `PAB_FORCE_PORTABLE_NODE`.
 - `extension/`: `background.js` (service worker, WebSocket client, tab management, `chrome.downloads` interception), `content.js` (DOM automation and diagnostics), `page-hook.js` (MAIN world; delays `URL.revokeObjectURL`), popup files, icons.
 
 ## Commands (run in `server/`)

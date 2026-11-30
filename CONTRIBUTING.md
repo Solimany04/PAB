@@ -11,6 +11,9 @@ cd server
 npm install
 npm test        # unit, bridge integration and MCP end-to-end tests
 npm run check   # syntax check of server and extension, version match
+
+cd ../installer
+node --test     # installer unit tests and an install/update/uninstall run in temp folders
 ```
 
 Load `extension/` as an unpacked extension (`chrome://extensions` or `edge://extensions`, Developer mode) to try changes live.
@@ -23,6 +26,7 @@ Load `extension/` as an unpacked extension (`chrome://extensions` or `edge://ext
 | `server/selectors.json` | DOM selectors for the provider page, hot-reloaded on every request |
 | `server/test/` | `node:test` suites, including an end-to-end test with a simulated extension |
 | `extension/` | MV3 extension: service worker, content script, page hook, popup |
+| `installer/` | One-click setup used by `Setup.cmd` and `setup.sh`; names it depends on are in `installer/product.mjs` |
 | `docs/PROTOCOL.md` | Wire protocol between server and extension |
 
 ## Guidelines

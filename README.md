@@ -69,27 +69,52 @@ The wire protocol is documented in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Setup
 
-Requirements: Node.js 20+, Chrome or Edge 116+, a Google account signed in to Gemini.
+Requirements: Windows, macOS or Linux, Chrome or Edge 116+, Claude Desktop, and a Google account signed in to Gemini. Node.js is installed for you on Windows if it is missing.
 
-1. **Install the server**
-   ```bash
-   cd server
-   npm install
-   ```
-2. **Load the extension**: open `chrome://extensions` (or `edge://extensions`), enable *Developer mode*, choose *Load unpacked* and select the `extension` folder.
-3. **Register with your MCP client.** For Claude Desktop, use *Settings → Developer → Edit Config* and add a top-level `mcpServers` entry:
+### Windows (one click)
+
+1. Download the latest `PAB-x.y.z.zip` from [Releases](../../releases) (or *Code → Download ZIP*) and extract it.
+2. Double-click **`Setup.cmd`**.
+
+That's it for the install. The installer:
+
+- uses your Node.js 20+ if you have one, otherwise downloads a private copy from nodejs.org (SHA-256 verified, no admin rights, nothing added to `PATH`);
+- copies the app to `%LOCALAPPDATA%\PAB`, so you can delete the download afterwards;
+- installs the server's dependencies and starts the server once to check it answers over MCP;
+- adds the server to Claude Desktop's `claude_desktop_config.json` (both the regular and Microsoft Store builds), keeping a timestamped backup and any settings you already had, and to Claude Code if it is installed;
+- opens Edge's extensions page and the extension folder, with the folder path on your clipboard;
+- offers to restart Claude Desktop.
+
+The one step browsers don't let a script do is loading an unpacked extension: on the page it opens, turn on *Developer mode*, click *Load unpacked* and paste the path. Running `Setup.cmd` again updates an existing install, and skips this step once the extension is loaded. Use `Setup.cmd --browser chrome` for Chrome. `Uninstall.cmd` removes everything again.
+
+If Windows shows a security warning for a downloaded file, choose *Run* (or *More info → Run anyway*). The scripts are plain text, so you can read them first: [`Setup.cmd`](Setup.cmd) calls [`installer/windows/setup.ps1`](installer/windows/setup.ps1), which calls [`installer/setup.mjs`](installer/setup.mjs).
+
+### macOS and Linux
+
+Install Node.js 20+ (for example `brew install node`), then in the extracted folder:
+
+```bash
+./setup.sh              # install or update
+./setup.sh --uninstall  # remove
+```
+
+### Manual setup
+
+1. `cd server && npm install`
+2. Load the `extension` folder as an unpacked extension in `chrome://extensions` or `edge://extensions` (*Developer mode* → *Load unpacked*).
+3. Add a top-level `mcpServers` entry to Claude Desktop's config (*Settings → Developer → Edit Config*):
    ```json
    {
      "mcpServers": {
-       "gemini-images": {
+       "pab": {
          "command": "node",
-         "args": ["C:\\path\\to\\gemini-bridge\\server\\index.js"]
+         "args": ["C:\\path\\to\\PAB\\server\\index.js"]
        }
      }
    }
    ```
-   For Claude Code: `claude mcp add gemini-images -- node /path/to/gemini-bridge/server/index.js`
-4. Restart the client. The extension icon shows a green dot once it's connected; `gemini_bridge_status` confirms it.
+   For Claude Code: `claude mcp add pab -- node /path/to/PAB/server/index.js`
+4. Restart the client. The extension icon loses its red "off" badge once it's connected.
 
 ## Configuration
 
@@ -120,7 +145,12 @@ Set these in the MCP client config's `"env"` block.
 cd server
 npm test        # 22 tests: unit, bridge integration, MCP end-to-end
 npm run check   # syntax-checks server + extension, checks versions match
+
+cd ../installer
+node --test     # installer unit tests and an install/update/uninstall run against temp folders
 ```
+
+Pushing a `v*` tag runs [release.yml](.github/workflows/release.yml), which publishes a zip with the server dependencies already included.
 
 CI runs both on Node 20 and 22, on Ubuntu and Windows ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
@@ -137,7 +167,7 @@ CI runs both on Node 20 and 22, on Ubuntu and Windows ([.github/workflows/ci.yml
 ## Roadmap
 
 - More providers: other image generators that are only available through a personal web account, such as ChatGPT.
-- One-click setup: download, run one installer, and the server, extension and MCP client config are set up for you.
+- Publish the extension to the Edge Add-ons and Chrome Web Store, so setup needs no manual extension step.
 - Model and quality selection (for example Gemini's higher-resolution modes).
 - Batch generation.
 
