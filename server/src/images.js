@@ -62,7 +62,7 @@ export function extensionFor(info, mimeType) {
   return EXT_BY_FORMAT[format] || "png";
 }
 
-/** Loads a local reference image for upload to Gemini. */
+/** Loads a local reference image for upload to the image generation site. */
 export async function readReference(p) {
   const abs = path.resolve(expandHome(p));
   const mimeType = MIME_BY_EXT[path.extname(abs).toLowerCase()];

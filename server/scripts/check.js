@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const dirs = [root, path.join(root, "src"), path.join(root, "test"), path.join(root, "..", "extension")];
+const dirs = [root, path.join(root, "src"), path.join(root, "scripts"), path.join(root, "test"), path.join(root, "..", "extension")];
 let count = 0;
 for (const dir of dirs) {
   for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".js"))) {
@@ -13,6 +13,7 @@ for (const dir of dirs) {
     count++;
   }
 }
+for (const f of fs.readdirSync(path.join(root, "selectors"))) JSON.parse(fs.readFileSync(path.join(root, "selectors", f), "utf8"));
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "..", "extension", "manifest.json"), "utf8"));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 if (manifest.version !== pkg.version) {

@@ -12,8 +12,9 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; flex: 1; }
 .err { color: var(--bad); font-size: 12px; margin-top: 6px; word-break: break-word; }
 .row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .row label { flex: 1; }
-input { width: 72px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
+input, select { width: 72px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
 button { padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 button:hover { border-color: var(--muted); }
 .row button { flex: 1; }
-.row label + input + button { flex: none; }
+.row label + input + button, .row label + select + button { flex: none; }
+select { width: 110px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }

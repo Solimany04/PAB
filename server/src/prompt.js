@@ -1,9 +1,9 @@
 const IMAGE_WORDS = /\b(image|picture|photo|photograph|illustration|render|poster|logo|drawing|painting|artwork|banner|mockup)\b/i;
 
 /**
- * Turns tool arguments into the text sent to Gemini.
+ * Turns tool arguments into the text sent to the image generation site.
  * Adds an explicit "Generate an image" lead when the prompt doesn't already ask for one,
- * so Gemini doesn't answer with text instead.
+ * so the chat assistant doesn't answer with text instead.
  */
 export function buildPrompt({ prompt, aspect_ratio, raw_prompt = false, hasReferences = false }) {
   let text = String(prompt).trim();

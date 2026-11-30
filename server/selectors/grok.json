@@ -1,0 +1,52 @@
+{
+  "$comment": "CSS selectors for Grok (https://grok.com/), tried in order. Re-read on every request, so edits apply without restarting. Run the diagnose_page tool to see which ones match.",
+  "input": [
+    "textarea[aria-label*=\"Grok\" i]",
+    "div.ProseMirror[contenteditable=\"true\"]",
+    "div[contenteditable=\"true\"]",
+    "textarea"
+  ],
+  "send": [
+    "button[type=\"submit\"][aria-label*=\"Submit\" i]:not([disabled])",
+    "button[aria-label=\"Submit\"]:not([disabled])",
+    "button[type=\"submit\"]:not([disabled])"
+  ],
+  "stop": [
+    "button[aria-label*=\"Stop\" i]",
+    "div[data-testid=\"grokTypingIndicator\"]"
+  ],
+  "response": [
+    "div[id^=\"response-\"].items-start",
+    "div[id^=\"response-\"]:has(.message-bubble):not(.items-end)",
+    "[data-testid=\"assistant-message\"]"
+  ],
+  "responseImages": [
+    "img[src*=\"assets.grok.com\"]",
+    "img[src*=\"imagine-public.x.ai\"]",
+    "img[src*=\"x.ai/\"]",
+    "img[alt*=\"image\" i]"
+  ],
+  "imageContainer": [
+    "div[class*=\"image\" i]",
+    "figure"
+  ],
+  "downloadButton": [
+    "button[aria-label*=\"Download\" i]"
+  ],
+  "loading": [
+    "[role=\"progressbar\"]",
+    "[class*=\"animate-pulse\"]"
+  ],
+  "uploadPreview": [
+    "[data-testid*=\"attachment\" i]",
+    "button[aria-label*=\"Remove\" i]",
+    "img[alt*=\"Uploaded\" i]"
+  ],
+  "fileInput": [
+    "input[type=\"file\"]"
+  ],
+  "signedOut": [
+    "a[href*=\"sign-in\"]",
+    "a[href*=\"accounts.x.ai\"]"
+  ]
+}

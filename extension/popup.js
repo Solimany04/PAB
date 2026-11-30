@@ -10,6 +10,9 @@ async function render() {
   $("err").textContent = s.lastError || "";
 }
 
+chrome.runtime.sendMessage({ type: "providers" }).then((providers = []) => {
+  for (const p of providers) $("provider").append(new Option(p.name, p.id));
+});
 chrome.storage.local.get({ port: 8765 }).then(({ port }) => ($("port").value = port));
 $("save").onclick = async () => {
   const port = Number($("port").value);
@@ -18,7 +21,10 @@ $("save").onclick = async () => {
   chrome.runtime.sendMessage({ type: "reconnect" });
 };
 $("reconnect").onclick = () => chrome.runtime.sendMessage({ type: "reconnect" });
-$("open").onclick = () => chrome.runtime.sendMessage({ type: "openGemini" });
+$("open").onclick = async () => {
+  const r = await chrome.runtime.sendMessage({ type: "openProvider", provider: $("provider").value });
+  if (r && !r.ok) $("err").textContent = r.error;
+};
 
 render();
 setInterval(render, 1000);

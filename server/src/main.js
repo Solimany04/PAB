@@ -9,7 +9,7 @@ const config = loadConfig();
 const log = createLogger(config.logLevel);
 
 const bridge = new Bridge({ port: config.port, extensionId: config.extensionId, log });
-const server = new McpServer({ name: "gemini-bridge", version: SERVER_VERSION });
+const server = new McpServer({ name: "pab", version: SERVER_VERSION });
 registerTools(server, { bridge, config, log });
 
 let shuttingDown = false;

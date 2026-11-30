@@ -4,7 +4,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { PROTOCOL_VERSION } from "./config.js";
 import { silentLogger } from "./logger.js";
 
-const PEER_HEADER = "x-gemini-bridge-peer";
+const PEER_HEADER = "x-pab-peer";
 const HEARTBEAT_MS = 20_000;
 const STALE_MS = 65_000;
 
@@ -43,7 +43,8 @@ export class Bridge extends EventEmitter {
     this.wss = null;
     this.peers = new Set();
     this.pending = new Map();
-    this.queue = Promise.resolve();
+    /** One FIFO queue per provider: each provider has a single browser tab, but different providers can run in parallel. */
+    this.queues = new Map();
     this.queued = 0;
     this.closed = false;
     this.heartbeat = null;
@@ -66,19 +67,19 @@ export class Bridge extends EventEmitter {
    * @param {{timeout?: number, onProgress?: (stage: string) => void}} opts
    */
   call(action, params = {}, { timeout = 300_000, onProgress } = {}) {
-    if (this.closed) return Promise.reject(new BridgeError("CLOSED", "Gemini Bridge is shutting down."));
+    if (this.closed) return Promise.reject(new BridgeError("CLOSED", "PAB is shutting down."));
     if (this.role === "hub") return this.#dispatch(action, params, { timeout, onProgress });
     if (this.role === "peer" && isOpen(this.hubLink)) {
       // allow the hub to report its own timeout first
       return this.#request(this.hubLink, { action, params, timeout }, timeout + 15_000, onProgress);
     }
-    return Promise.reject(new BridgeError("NOT_READY", "Gemini Bridge is (re)starting. Try again in a few seconds."));
+    return Promise.reject(new BridgeError("NOT_READY", "PAB is (re)starting. Try again in a few seconds."));
   }
 
   async close() {
     this.closed = true;
     clearInterval(this.heartbeat);
-    this.#rejectAll(new BridgeError("CLOSED", "Gemini Bridge shut down."));
+    this.#rejectAll(new BridgeError("CLOSED", "PAB shut down."));
     this.hubLink?.close();
     for (const p of this.peers) p.close();
     this.ext?.close();
@@ -140,13 +141,13 @@ export class Bridge extends EventEmitter {
     ws.on("error", (e) => {
       if (!this.warnedPortBusy) {
         this.warnedPortBusy = true;
-        this.log.warn(`port ${this.port} is busy but not answering as Gemini Bridge (${e.message}); retrying`);
+        this.log.warn(`port ${this.port} is busy but not answering as PAB (${e.message}); retrying`);
       }
     });
     ws.on("close", () => {
       if (this.hubLink === ws) {
         this.hubLink = null;
-        this.#rejectAll(new BridgeError("HUB_LOST", "Lost the connection to the main Gemini Bridge instance."));
+        this.#rejectAll(new BridgeError("HUB_LOST", "Lost the connection to the main PAB instance."));
         this.log.info("hub went away; trying to take over");
       }
       this._ready?.();
@@ -164,7 +165,7 @@ export class Bridge extends EventEmitter {
       if (!msg) return;
       this.extLastSeen = Date.now();
       if (msg.type === "hello") {
-        this.extInfo = { version: msg.version, protocol: msg.protocol ?? 1, browser: msg.browser || "unknown" };
+        this.extInfo = { version: msg.version, protocol: msg.protocol ?? 1, browser: msg.browser || "unknown", providers: Array.isArray(msg.providers) ? msg.providers : [] };
         this.log.info(`extension connected (v${this.extInfo.version}, ${this.extInfo.browser})`);
         if (this.extInfo.protocol !== PROTOCOL_VERSION) {
           this.log.warn(`extension speaks protocol v${this.extInfo.protocol}, server expects v${PROTOCOL_VERSION}; reload the extension`);
@@ -209,11 +210,19 @@ export class Bridge extends EventEmitter {
     if (action === "status") return this.#status();
     const run = () => this.#toExtension(action, params, timeout, onProgress);
     if (action !== "generate") return run();
-    // a single Gemini tab: generation jobs run one at a time
-    if (this.queued > 0) onProgress?.(`Queued behind ${this.queued} job(s)`);
+    // one tab per provider: jobs for the same provider run one at a time
+    const key = params?.provider || "default";
+    const q = this.queues.get(key) || { tail: Promise.resolve(), size: 0 };
+    if (q.size > 0) onProgress?.(`Queued behind ${q.size} job(s)`);
+    q.size++;
     this.queued++;
-    const job = this.queue.then(run, run).finally(() => this.queued--);
-    this.queue = job.catch(() => {});
+    const job = q.tail.then(run, run).finally(() => {
+      q.size--;
+      this.queued--;
+      if (q.size === 0 && this.queues.get(key) === q) this.queues.delete(key);
+    });
+    q.tail = job.catch(() => {});
+    this.queues.set(key, q);
     return job;
   }
 
@@ -238,7 +247,7 @@ export class Bridge extends EventEmitter {
     if (!isOpen(this.ext)) {
       return Promise.reject(new BridgeError(
         "EXT_NOT_CONNECTED",
-        "The Gemini Bridge browser extension is not connected. Open Chrome or Edge, check the extension is enabled, and that you're signed in at gemini.google.com."
+        "The PAB browser extension is not connected. Open Chrome or Edge and check that the extension is enabled."
       ));
     }
     return this.#request(this.ext, { action, params }, timeout, onProgress);
@@ -249,7 +258,7 @@ export class Bridge extends EventEmitter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new BridgeError("TIMEOUT", `Timed out after ${Math.round(timeout / 1000)}s waiting for Gemini.`));
+        reject(new BridgeError("TIMEOUT", `Timed out after ${Math.round(timeout / 1000)}s waiting for the browser.`));
       }, timeout);
       this.pending.set(id, { resolve, reject, timer, onProgress });
       ws.send(JSON.stringify({ type: "request", id, ...body, timeout: body.timeout ?? timeout }));
