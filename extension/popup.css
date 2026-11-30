@@ -1,0 +1,19 @@
+:root { color-scheme: light dark; --ok: #188038; --bad: #b3261e; --muted: #6b6f76; --border: #d0d4da; }
+@media (prefers-color-scheme: dark) { :root { --muted: #a0a4ab; --border: #3c4043; } }
+* { box-sizing: border-box; }
+body { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; width: 280px; margin: 0; padding: 14px; }
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+h1 { font-size: 14px; font-weight: 600; margin: 0; flex: 1; }
+.muted { color: var(--muted); font-size: 12px; }
+.status { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); margin-top: 4px; flex: none; }
+.dot.on { background: var(--ok); }
+#job { margin-top: 8px; }
+.err { color: var(--bad); font-size: 12px; margin-top: 6px; word-break: break-word; }
+.row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.row label { flex: 1; }
+input { width: 72px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
+button { padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+.row button { flex: 1; }
+.row label + input + button { flex: none; }

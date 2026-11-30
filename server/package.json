@@ -1,0 +1,31 @@
+{
+  "name": "gemini-bridge-mcp",
+  "version": "1.1.0",
+  "description": "MCP server that generates images through a Gemini web subscription via a companion browser extension",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "gemini-bridge-mcp": "index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test",
+    "check": "node scripts/check.js"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "gemini",
+    "image-generation",
+    "browser-extension"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "ws": "^8.18.0",
+    "zod": "^3.23.8"
+  }
+}

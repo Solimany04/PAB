@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/32.png" alt="" width="20" height="20">
+    <h1>Gemini Bridge</h1>
+    <span id="version" class="muted"></span>
+  </header>
+
+  <section class="status">
+    <span id="dot" class="dot"></span>
+    <div>
+      <div id="status">Checking...</div>
+      <div id="hint" class="muted"></div>
+    </div>
+  </section>
+
+  <div id="job" class="muted"></div>
+  <div id="err" class="err"></div>
+
+  <section class="row">
+    <label for="port">Server port</label>
+    <input id="port" type="number" min="1" max="65535">
+    <button id="save">Save</button>
+  </section>
+
+  <section class="row">
+    <button id="reconnect">Reconnect</button>
+    <button id="open">Open Gemini tab</button>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>
