@@ -1,6 +1,6 @@
 # Gemini Bridge - project context
 
-Personal tool, and a portfolio/CV project for the owner (Abdelrhman). It lets Claude generate and edit images with the owner's **Gemini web subscription** (gemini.google.com, no API) instead of paid tools like Higgsfield. Keep it production quality: clean modules, tests, docs.
+Personal tool, and a portfolio/CV project for the owner (Abdurrahman Sherif Mahmoud). It lets Claude generate and edit images with the owner's **Gemini web subscription** (gemini.google.com, no API) instead of paid tools like Higgsfield. Keep it production quality: clean modules, tests, docs.
 
 ## How it works
 Claude Desktop -> MCP over stdio -> `server/` (Node) -> WebSocket `127.0.0.1:8765` -> `extension/` (MV3, loaded unpacked in **Microsoft Edge**) -> a pinned gemini.google.com tab driven by `content.js`.
@@ -34,6 +34,5 @@ Full details are in `README.md` (architecture and sequence diagram) and `docs/PR
 - Next steps:
   1. Reload the extension in `edge://extensions` (it now needs the `downloads` permission) and fully restart Claude Desktop.
   2. Run `gemini_bridge_status`, then `generate_image`, and check the reported method and size. If it says `via displayed`, run `diagnose_gemini_page` and fix `downloadButton` / `imageContainer` in `selectors.json`.
-  3. Put the owner's full name in `LICENSE`.
 - Repository: https://github.com/Solimany04/PAB (private, default branch `main`). CI, contributing, security and issue/PR templates are in place.
 - Ideas not done yet: choosing a Gemini model or quality (e.g. Pro/"Thinking" for higher resolution), batch generation, a TypeScript migration.
