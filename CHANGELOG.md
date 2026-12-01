@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.2.0 - 2026-12-01
+
+Fixes from the first full Gemini test session on Edge (2026-12-01).
+
+### Added
+- Reference images from a Claude chat on every provider, without sending the image through Claude: `reference_images` now accepts `"clipboard"` (the image or image file on the clipboard; Windows, macOS, Linux), `"recent"` / `"recent:N"` (the newest images saved in Downloads, Desktop, Pictures, Screenshots or OneDrive Pictures in the last 24 h), a bare file name, or a URL. New `reference_image_urls` and, as a last resort for small images, `reference_images_base64`. The tool result says which file was used.
+- Cancelling: when a `generate_image` call is cancelled in Claude, the job is dropped from the queue or stopped in the browser (the site's Stop button is clicked and the prompt box emptied). New `cancel` frame and `CANCELLED` error code.
+- `bridge_status` lists running, queued and recent jobs with their stage and outcome.
+- `diagnose_page` reports visible counts per selector, the composer (text, attachments, file inputs, upload menu), and the tab's load state.
+
+### Fixed
+- A reference path that doesn't exist (for example `Pictures\\pab` when the file is in `OneDrive\\Pictures\\pab`) failed with a bare `ENOENT`. PAB now looks the name up in the usual folders, uses a single exact match, and otherwise lists similar files.
+- Gemini reference images were never attached: Gemini now adds its file inputs only when the "Upload & tools" menu opens. PAB opens that menu (keeping the system file picker closed), uses the image input, and falls back to dropping the files on the composer. Attachment previews are counted only in the composer, not in earlier messages.
+- Gemini's idle, hidden progress bar was taken for "still loading", which added a 45 s wait after attaching images and could stall the "done" check. Loading and Stop indicators now count only when visible.
+- "The tab took too long to load": tab readiness also accepts a page whose prompt box is ready (single-page apps can stay "loading"), reloads a discarded or sleeping tab, skips the site's "Leave site?" prompt before opening a new chat, waits up to 90 s on the first load, and the error now says the tab's state. The provider tab is brought to the front during a job (Edge throttles background tabs), and the previous tab gets the front back afterwards.
+- "The message channel closed before a response was received" when the provider page reloaded during a job: the content script is injected again and the job retried once, or, if the prompt was already sent, PAB waits for the reply in the reloaded chat instead of sending it twice.
+- A failed job left its prompt (and attachments) in the prompt box; the composer is now cleared before every job and after a failure.
+
+### Tests
+- 83 tests (was 66): a simulated Gemini page with the new upload menu, hidden progress bar and history previews; a failed upload leaves the prompt box empty; cancel; resume after reload; reference search, clipboard and recent; bridge cancel for running, queued and peer jobs; worker retry after a page reload.
+
 ## 2.1.0 - 2026-11-30
 
 ### Added

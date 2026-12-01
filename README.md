@@ -161,9 +161,22 @@ The v1 names (`GEMINI_OUTPUT_DIR`, `GEMINI_FULL_SIZE`, `GEMINI_TIMEOUT_MS`, `GEM
 
 | Tool | Arguments |
 |---|---|
-| `generate_image` | `prompt` (required), `provider` (`gemini`, `chatgpt`, `copilot`, `grok`), `reference_images[]` (local paths), `aspect_ratio`, `new_chat` (default `true`), `raw_prompt`, `output_dir`, `filename_prefix` |
-| `bridge_status` | none. Shows the extension connection, every provider and whether its tab is open |
+| `generate_image` | `prompt` (required), `provider` (`gemini`, `chatgpt`, `copilot`, `grok`), `reference_images[]` (see below), `reference_image_urls[]`, `reference_images_base64[]`, `aspect_ratio`, `new_chat` (default `true`), `raw_prompt`, `output_dir`, `filename_prefix`. Cancelling the call in Claude stops the job in the browser |
+| `bridge_status` | none. Shows the extension connection, every provider, whether its tab is open, and the running, queued and recent jobs |
 | `diagnose_page` | `provider`. Returns selector match counts and a description of the last response's images and buttons |
+
+### Reference images
+
+An image attached to a Claude chat is something Claude can see, not a file it can send. So PAB lets Claude pass a short reference instead of the image itself, which costs a few tokens instead of tens of thousands:
+
+| `reference_images` entry | Uses | Token cost |
+|---|---|---|
+| `"clipboard"` | The image (or image file) on the clipboard, e.g. the one you just pasted into Claude | about 10 |
+| `"recent"`, `"recent:2"` | The newest image(s) saved in the last 24 h in Downloads, Desktop, Pictures, Screenshots or OneDrive Pictures | about 10 |
+| a path or file name | That file. If the path is wrong, the same name is looked up in those folders; the error lists similar names | 10 to 30 |
+| an `https://` URL | Downloaded by the server | about 30 |
+
+`reference_images_base64` also works for images that exist only in Claude's own sandbox, but every character is an output token (a normal photo is 100,000+), so it is a last resort for small images.
 
 You can also just ask: "Generate this with ChatGPT" or "Use Grok for these" and the assistant passes `provider`.
 

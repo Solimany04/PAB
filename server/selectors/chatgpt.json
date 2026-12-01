@@ -40,10 +40,18 @@
     "[class*=\"loading-shimmer\"]",
     "[role=\"progressbar\"]"
   ],
+  "inputArea": [
+    "form",
+    "[data-testid=\"composer\"]"
+  ],
   "uploadPreview": [
     "[data-testid*=\"attachment\" i]",
     "button[aria-label*=\"Remove file\" i]",
     "div[class*=\"file-tile\"]"
+  ],
+  "removeAttachment": [
+    "button[aria-label*=\"Remove file\" i]",
+    "button[aria-label*=\"Remove\" i]"
   ],
   "fileInput": [
     "input[type=\"file\"]"

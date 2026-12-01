@@ -27,8 +27,8 @@ const pageHookSrc = fs.readFileSync(path.join(EXTENSION_DIR, "page-hook.js"), "u
 const SITES = {
   gemini: {
     url: "https://gemini.google.com/app",
-    html: `<rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea>
-           <div class="previews"></div><button class="send-button">Send</button><div id="chat"></div>`,
+    html: `<input-area-v2><rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea>
+           <div class="previews"></div><button class="send-button">Send</button></input-area-v2><div id="chat"></div>`,
     script: `
       const editor = document.querySelector(".ql-editor");
       editor.addEventListener("paste", (e) => { for (const f of e.clipboardData.files) addPreview("uploader-file-preview", f.name); });
@@ -115,11 +115,12 @@ async function openSite(browser, site) {
       a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
       a.remove();
     };
+    // attachments show in the composer, as on the real sites
     window.addPreview = (tag, name, attr, value) => {
       const el = document.createElement(tag);
       if (attr) el.setAttribute(attr, value);
       el.textContent = name;
-      document.body.prepend(el);
+      (document.querySelector("input-area-v2, form") || document.body).prepend(el);
     };
     new Function(script)();
 
@@ -192,6 +193,123 @@ test("reports a missing prompt box with a sign-in hint", { skip, timeout: 60_000
     assert.equal(res.ok, false);
     assert.match(res.error, /Couldn't find ChatGPT's prompt box/);
     assert.match(res.error, /signed out/);
+  } finally {
+    await page.close();
+  }
+});
+
+// Gemini's UI as seen live on 2026-12-01: pasted files are ignored, there is no file input until the
+// "Upload & tools" menu opens, previews go in .attachment-preview-wrapper, and an idle (hidden)
+// [role=progressbar] is always in the page. A sent message in the history also shows a preview.
+const GEMINI_NEW_UI = {
+  url: "https://gemini.google.com/app",
+  html: `<div id="chat"><div class="user-query"><div class="file-preview-container">old.png</div></div></div>
+         <input-area-v2><div class="attachment-preview-wrapper"></div>
+           <div class="leading-actions-wrapper"><button aria-label="Upload & tools">+</button></div>
+           <rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea>
+           <div role="progressbar" style="display:none"></div>
+           <button class="send-button" aria-label="Send message">Send</button></input-area-v2>`,
+  script: `
+    const area = document.querySelector("input-area-v2");
+    window.__menuOpened = 0;
+    document.querySelector('[aria-label="Upload & tools"]').onclick = () => {
+      window.__menuOpened++;
+      if (document.querySelector("input.hidden-file-input")) return;
+      for (const accept of [".pdf,.txt", "image/*"]) {
+        const input = document.createElement("input");
+        input.type = "file"; input.className = "hidden-file-input"; input.accept = accept;
+        input.onchange = () => {
+          if (window.REJECT_UPLOADS) return;
+          for (const f of input.files) {
+            const chip = document.createElement("uploader-file-preview");
+            chip.innerHTML = f.name + '<button aria-label="Remove file ' + f.name + '">x</button>';
+            chip.querySelector("button").onclick = () => chip.remove();
+            area.querySelector(".attachment-preview-wrapper").append(chip);
+          }
+        };
+        document.body.append(input);
+      }
+    };
+    document.querySelector(".send-button").onclick = () => {
+      window.__sentText = document.querySelector(".ql-editor").innerText;
+      window.__sentFiles = area.querySelectorAll("uploader-file-preview").length;
+      const r = document.createElement("model-response"); r.innerHTML = "Gemini said <p>Edited</p>"; chat.append(r);
+      const stop = document.createElement("button"); stop.setAttribute("aria-label", "Stop response"); stop.onclick = () => { window.__stopped = true; stop.remove(); };
+      document.body.append(stop);
+      window.__finish = () => {
+        r.insertAdjacentHTML("beforeend", '<generated-image><img src="' + IMG + '"><button data-test-id="download-generated-image-button">Download</button></generated-image>');
+        r.querySelector("generated-image button").onclick = async () => saveViaLink(URL.createObjectURL(await (await fetch(FULL)).blob()), "click");
+        stop.remove();
+      };
+      if (!window.HOLD) setTimeout(window.__finish, 800);
+    };`,
+};
+
+const refImage = (png) => [{ base64: png, mimeType: "image/png", name: "ref.png" }];
+
+test("gemini (new UI): attaches through the upload menu, ignores the idle progressbar and history previews", { skip, timeout: 60_000 }, async () => {
+  const page = await openSite(browser, GEMINI_NEW_UI);
+  try {
+    await page.evaluate(() => { document.querySelector(".ql-editor").innerHTML = "<p>left over from a failed job</p>"; });
+    const t0 = Date.now();
+    const res = await page.evaluate((images) => window.__send({ type: "generate", jobId: "g1", text: "Make the sky purple", images, fullSize: "download", timeout: 60_000 }), refImage(TINY_PNG));
+    assert.equal(res.ok, true, res.error);
+    assert.ok(Date.now() - t0 < 30_000, "no 45 s wait on the hidden progressbar");
+    assert.equal(res.result.images[0].method, "download");
+    const sent = await page.evaluate(() => ({ text: window.__sentText, files: window.__sentFiles, menu: window.__menuOpened }));
+    assert.equal(sent.text.trim(), "Make the sky purple", "old prompt text was cleared first");
+    assert.equal(sent.files, 1);
+    assert.equal(sent.menu, 1);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a failed upload leaves the prompt box empty", { skip, timeout: 60_000 }, async () => {
+  const page = await openSite(browser, GEMINI_NEW_UI);
+  try {
+    await page.evaluate(() => { window.REJECT_UPLOADS = true; });
+    const res = await page.evaluate((images) => window.__send({ type: "generate", jobId: "g2", text: "x", images, timeout: 60_000 }), refImage(TINY_PNG));
+    assert.equal(res.ok, false);
+    assert.match(res.error, /didn't accept the reference image\(s\) \(tried paste, file input, drop\)/);
+    const left = await page.evaluate(() => document.querySelector(".ql-editor").innerText.trim());
+    assert.equal(left, "");
+  } finally {
+    await page.close();
+  }
+});
+
+test("cancel stops a running job and the site's generation", { skip, timeout: 60_000 }, async () => {
+  const page = await openSite(browser, GEMINI_NEW_UI);
+  try {
+    await page.evaluate(() => { window.HOLD = true; });
+    const pending = page.evaluate(() => window.__send({ type: "generate", jobId: "g3", text: "a cat", images: [], timeout: 60_000 }));
+    await page.waitForFunction(() => window.__progress.some((s) => s.endsWith("is generating")));
+    const cancel = await page.evaluate(() => window.__send({ type: "cancel", jobId: "g3" }));
+    assert.deepEqual(cancel, { ok: true, result: { running: true } });
+    const res = await pending;
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "CANCELLED");
+    assert.equal(await page.evaluate(() => window.__stopped), true, "clicked the site's stop button");
+    // the tab is free again
+    await page.evaluate(() => { window.HOLD = false; });
+    const again = await page.evaluate(() => window.__send({ type: "generate", jobId: "g4", text: "a dog", images: [], timeout: 60_000 }));
+    assert.equal(again.ok, true, again.error);
+  } finally {
+    await page.close();
+  }
+});
+
+test("resume waits for the reply in the reloaded chat without sending again", { skip, timeout: 60_000 }, async () => {
+  const page = await openSite(browser, GEMINI_NEW_UI);
+  try {
+    await page.evaluate(() => {
+      chat.insertAdjacentHTML("beforeend", '<model-response>Gemini said <p>Done</p><generated-image><img src="' + IMG + '"></generated-image></model-response>');
+    });
+    const res = await page.evaluate(() => window.__send({ type: "generate", jobId: "g5", text: "ignored", images: [], fullSize: "off", resume: true, timeout: 60_000 }));
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.result.images.length, 1);
+    assert.equal(await page.evaluate(() => window.__sentText), undefined, "nothing was sent");
   } finally {
     await page.close();
   }

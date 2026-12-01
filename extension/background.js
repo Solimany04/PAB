@@ -69,6 +69,7 @@ async function connect() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === "ping") return send({ type: "pong" });
+    if (msg.type === "cancel") return cancelJob(msg.id);
     // the server's settings page link (with its private token); only accepted for our own loopback port
     if (msg.type === "welcome") {
       const url = String(msg.settingsUrl || "");
@@ -81,7 +82,8 @@ async function connect() {
       send({ type: "response", id: msg.id, ok: true, result });
     } catch (e) {
       const error = String(e?.message || e);
-      setState({ lastError: error, lastJob: `${time()} - failed` });
+      if (e?.code === "CANCELLED") setState({ lastJob: `${time()} - cancelled` });
+      else setState({ lastError: error, lastJob: `${time()} - failed` });
       send({ type: "response", id: msg.id, ok: false, error, code: e?.code || "EXT_ERROR" });
     }
   };
@@ -96,9 +98,12 @@ connect();
 // ---------------- messages from content scripts and the popup ----------------
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   switch (msg?.type) {
-    case "progress":
+    case "progress": {
+      const job = jobs.get(msg.jobId);
+      if (job) { job.stage = msg.stage; if (msg.sent) job.sent = true; }
       send({ type: "progress", id: msg.jobId, stage: msg.stage });
       return;
+    }
     case "captureDownload":
       captureNextDownload(providerOf(msg.provider), msg.timeout || 20000).then(reply);
       return true;
@@ -130,11 +135,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 });
 
 // ---------------- actions from the MCP server ----------------
+/** Running generate jobs by request id: { provider, tabId, stage, sent, cancelled, startedAt }. */
+const jobs = new Map();
+
+const cancelledError = () => Object.assign(new Error("Cancelled."), { code: "CANCELLED" });
+
+/** The server's `cancel` frame: stop the job wherever it is (opening the tab, or inside the page). */
+function cancelJob(id) {
+  const job = jobs.get(id);
+  if (!job) return;
+  job.cancelled = true;
+  job.stage = "Cancelling";
+  if (job.tabId != null) chrome.tabs.sendMessage(job.tabId, { type: "cancel", jobId: id }).catch(() => {});
+}
+
+/** Errors that mean the page (and its content script) went away while it was handling a message. */
+const PAGE_GONE = /message channel closed|Receiving end does not exist|Could not establish connection|back\/forward cache|message port closed/i;
+
 async function handle(action, params, jobId, timeout) {
   if (action === "status") {
     const tabs = {};
     for (const p of Object.values(PROVIDERS)) tabs[p.id] = (await findTab(p))?.url || null;
-    return { extensionVersion: VERSION, browser: browserName(), providers: Object.keys(PROVIDERS), tabs };
+    const running = [...jobs.entries()].map(([id, j]) => ({ id, provider: j.provider, stage: j.stage, sent: j.sent, cancelled: j.cancelled, seconds: Math.round((Date.now() - j.startedAt) / 1000) }));
+    return { extensionVersion: VERSION, browser: browserName(), providers: Object.keys(PROVIDERS), tabs, jobs: running };
   }
 
   const provider = providerOf(params.provider);
@@ -145,37 +168,70 @@ async function handle(action, params, jobId, timeout) {
     await ensureContentScript(tab.id);
     const res = await chrome.tabs.sendMessage(tab.id, { type: "diagnose", selectors: params.selectors });
     if (!res?.ok) throw new Error(res?.error || `No answer from the ${provider.name} tab.`);
-    return res.result;
+    return { ...res.result, tab: { status: tab.status, discarded: tab.discarded, active: tab.active, frozen: tab.frozen } };
   }
 
   if (action === "generate") {
+    const job = { provider: provider.id, tabId: null, stage: "Starting", sent: false, cancelled: false, startedAt: Date.now() };
+    jobs.set(jobId, job);
     setState({ lastJob: `${time()} - ${provider.name} running` });
-    const progress = (stage) => send({ type: "progress", id: jobId, stage });
-    progress(`Opening ${provider.name}`);
-    const tab = await getProviderTab(provider, { newChat: params.newChat !== false });
-    await ensureContentScript(tab.id);
-
-    const res = await chrome.tabs.sendMessage(tab.id, {
-      type: "generate",
-      jobId,
-      text: params.text,
-      images: params.images || [],
-      selectors: params.selectors,
-      fullSize: params.fullSize || "download",
-      timeout: timeout || 300000,
-    });
-    if (!res) throw new Error(`No answer from the ${provider.name} tab (it may have been closed or reloaded during the job).`);
-    if (!res.ok) throw new Error(res.error);
-
-    const images = [];
-    for (const img of res.result.images) {
-      images.push(img.base64 ? img : await fetchImage(provider, img.url, img.method, params.fullSize));
+    try {
+      return await runGenerate(provider, params, jobId, timeout, job);
+    } finally {
+      jobs.delete(jobId);
+      restoreFocus(job);
     }
-    setState({ lastJob: `${time()} - ${provider.name} done (${images.length} image${images.length === 1 ? "" : "s"})`, lastError: "" });
-    return { images, text: res.result.text || "", provider: provider.id };
   }
 
   throw new Error(`Unknown action: ${action}`);
+}
+
+async function runGenerate(provider, params, jobId, timeout, job) {
+  const progress = (stage) => { job.stage = stage; send({ type: "progress", id: jobId, stage }); };
+  const check = () => { if (job.cancelled) throw cancelledError(); };
+  progress(`Opening ${provider.name}`);
+  const tab = await getProviderTab(provider, { newChat: params.newChat !== false, focus: true, job });
+  job.tabId = tab.id;
+  check();
+  await ensureContentScript(tab.id);
+  check();
+
+  const message = {
+    type: "generate",
+    jobId,
+    text: params.text,
+    images: params.images || [],
+    selectors: params.selectors,
+    fullSize: params.fullSize || "download",
+    timeout: timeout || 300000,
+  };
+  let res;
+  try {
+    res = await chrome.tabs.sendMessage(tab.id, message);
+  } catch (e) {
+    // The page was reloaded or navigated during the job, which tears down its content script
+    // ("message channel closed before a response was received"). Re-inject and retry once:
+    // from the start if the prompt wasn't sent yet, else wait for the reply in the reloaded chat.
+    if (!PAGE_GONE.test(String(e?.message || e))) throw e;
+    check();
+    const resume = job.sent;
+    progress(resume ? `The ${provider.name} tab reloaded; waiting for the reply there` : `The ${provider.name} tab reloaded; starting again`);
+    await waitComplete(provider, tab.id, { timeout: 60000 });
+    await ensureContentScript(tab.id);
+    check();
+    res = await chrome.tabs.sendMessage(tab.id, { ...message, resume }).catch((e2) => {
+      throw new Error(`The ${provider.name} tab was reloaded twice during the job (${e2.message}). Run the request again.`);
+    });
+  }
+  if (!res) throw new Error(`No answer from the ${provider.name} tab (it may have been closed during the job).`);
+  if (!res.ok) throw Object.assign(new Error(res.error), { code: res.code || (job.cancelled ? "CANCELLED" : undefined) });
+
+  const images = [];
+  for (const img of res.result.images) {
+    images.push(img.base64 ? img : await fetchImage(provider, img.url, img.method, params.fullSize));
+  }
+  setState({ lastJob: `${time()} - ${provider.name} done (${images.length} image${images.length === 1 ? "" : "s"})`, lastError: "" });
+  return { images, text: res.result.text || "", provider: provider.id };
 }
 
 // ---------------- tab management ----------------
@@ -191,31 +247,84 @@ async function findTab(provider) {
   return tab && provider.match.test(tab.url || "") ? tab : null;
 }
 
-async function waitComplete(provider, tabId, timeout = 45000) {
-  const end = Date.now() + timeout;
+/** Asks the content script whether the page is usable (loaded far enough to have a prompt box). */
+const pagePing = (tabId) => chrome.tabs.sendMessage(tabId, { type: "ping" }).catch(() => null);
+
+/**
+ * Waits until the tab is usable. A tab counts as ready when the browser reports it loaded, or,
+ * after a few seconds, when the content script already sees the prompt box: single-page apps
+ * can keep the tab "loading" for a long time (long-lived requests), and a background tab may be
+ * throttled. A discarded or sleeping tab is reloaded.
+ */
+async function waitComplete(provider, tabId, { timeout = 45000, job = null } = {}) {
+  const started = Date.now();
+  const end = started + timeout;
+  let reloaded = false;
+  let last = null;
   while (Date.now() < end) {
+    if (job?.cancelled) throw cancelledError();
     const t = await chrome.tabs.get(tabId).catch(() => null);
     if (!t) throw new Error(`The ${provider.name} tab was closed.`);
-    if (t.status === "complete" && !t.discarded) {
+    last = t;
+    if ((t.discarded || t.status === "unloaded") && !reloaded) {
+      reloaded = true;
+      await chrome.tabs.reload(tabId).catch(() => {});
+    } else if (t.status === "complete" && !t.discarded) {
       await sleep(1200);
-      return t;
+      return chrome.tabs.get(tabId);
+    } else if (Date.now() - started > 4000 && provider.match.test(t.url || "")) {
+      const ping = await pagePing(tabId);
+      if (ping?.ready) return t;
     }
-    await sleep(300);
+    await sleep(400);
   }
-  throw new Error(`The ${provider.name} tab took too long to load.`);
+  const why = last ? `status "${last.status}"${last.discarded ? ", discarded" : ""}${last.active ? "" : ", in the background"}, at ${last.url || last.pendingUrl || "?"}` : "unknown state";
+  throw new Error(`The ${provider.name} tab took too long to load (${Math.round(timeout / 1000)}s; ${why}). If the page shows a dialog or a sign-in, deal with it there and retry.`);
 }
 
-async function getProviderTab(provider, { newChat, focus = false }) {
+/** Tabs PAB brought to the front, to give the front back to the tab the user had there. */
+const focusBefore = new Map();
+
+/**
+ * Brings the provider tab to the front of its window: browsers (Edge in particular, with
+ * "sleeping tabs" and efficiency mode) throttle background tabs, which slows generation and
+ * can stall page loads. The tab the user was on gets the front back when the job ends.
+ */
+async function bringToFront(tab, job) {
+  if (tab.active) return;
+  const [previous] = await chrome.tabs.query({ active: true, windowId: tab.windowId }).catch(() => []);
+  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  if (job && previous && previous.id !== tab.id) focusBefore.set(job, { tabId: tab.id, previousId: previous.id });
+}
+
+async function restoreFocus(job) {
+  const f = focusBefore.get(job);
+  if (!f) return;
+  focusBefore.delete(job);
+  // only if the user hasn't moved on to another tab meanwhile
+  const tab = await chrome.tabs.get(f.tabId).catch(() => null);
+  if (tab?.active) await chrome.tabs.update(f.previousId, { active: true }).catch(() => {});
+}
+
+async function getProviderTab(provider, { newChat, focus = false, job = null }) {
   let tab = await findTab(provider);
+  const firstLoad = !tab;
   if (!tab) {
+    const [previous] = focus && job ? await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []) : [];
     tab = await chrome.tabs.create({ url: provider.home, pinned: true, active: focus });
+    if (previous && previous.windowId === tab.windowId) focusBefore.set(job, { tabId: tab.id, previousId: previous.id });
     await chrome.storage.session.set({ tabs: { ...(await tabIds()), [provider.id]: tab.id } });
-  } else if (newChat || tab.discarded) {
-    await chrome.tabs.update(tab.id, { url: provider.home });
+  } else {
+    if (focus) await bringToFront(tab, job);
+    if (newChat || tab.discarded) {
+      // empty the composer and skip the site's "Leave site?" prompt, which would block the navigation
+      if (!tab.discarded) await chrome.tabs.sendMessage(tab.id, { type: "prepareNavigation" }).catch(() => {});
+      await chrome.tabs.update(tab.id, { url: provider.home });
+    }
   }
   chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
-  if (focus) await chrome.tabs.update(tab.id, { active: true });
-  const ready = await waitComplete(provider, tab.id);
+  // the first load of a site (cold cache, sign-in redirects) takes longer
+  const ready = await waitComplete(provider, tab.id, { timeout: firstLoad ? 90000 : 60000, job });
   if (provider.signedOutUrl?.test(ready.url || "")) {
     const err = new Error(`${provider.name} asked you to sign in. Sign in at ${provider.home} in this browser, then retry.`);
     err.code = "SIGNED_OUT";
@@ -225,7 +334,7 @@ async function getProviderTab(provider, { newChat, focus = false }) {
 }
 
 async function ensureContentScript(tabId) {
-  const alive = await chrome.tabs.sendMessage(tabId, { type: "ping" }).catch(() => null);
+  const alive = await pagePing(tabId);
   if (alive?.ok) return;
   await chrome.scripting.executeScript({ target: { tabId }, files: ["page-hook.js"], world: "MAIN" }).catch(() => {});
   await chrome.scripting.executeScript({ target: { tabId }, files: ["providers.js", "content.js"] });

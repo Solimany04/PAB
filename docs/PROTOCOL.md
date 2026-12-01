@@ -32,11 +32,14 @@ The hub's port also serves plain HTTP: the settings page (`/`, `/app.js`, `/styl
 { "type": "ping" }                       // every 20 s. No traffic for 65 s => connection dropped
 { "type": "welcome", "settingsUrl": "http://127.0.0.1:8765/#token=<random>" }  // after hello: the settings page link (2.1+)
 { "type": "request", "id": "<uuid>", "action": "generate" | "status" | "diagnose", "params": { ... }, "timeout": 300000 }
+{ "type": "cancel", "id": "<request id>" }  // 2.2+: stop that request; the extension answers it with code CANCELLED
 ```
+
+A `cancel` is sent when the MCP client cancels the tool call (the user pressed stop in Claude). The extension stops the job wherever it is: while opening the tab, while composing (the prompt box is emptied), or while the site generates (the site's own Stop button is clicked). If no answer comes within 10 s, the hub reports `CANCELLED` itself. Older extensions ignore the frame.
 
 ### Peer ↔ hub
 
-Peers send the same `request` frames to the hub, and the hub answers with `progress` and `response` frames carrying the peer's `id`. The hub answers `status` itself, adding hub-level fields. `generate` requests from every instance share one FIFO queue **per provider** (keyed by `params.provider`): each provider has one browser tab, so its jobs run in order, while jobs for different providers run in parallel.
+Peers send the same `request` (and `cancel`) frames to the hub, and the hub answers with `progress` and `response` frames carrying the peer's `id`. The hub answers `status` itself, adding hub-level fields. `generate` requests from every instance share one FIFO queue **per provider** (keyed by `params.provider`): each provider has one browser tab, so its jobs run in order, while jobs for different providers run in parallel.
 
 ## Actions
 
@@ -60,11 +63,13 @@ Peers send the same `request` frames to the hub, and the hub answers with `progr
 }
 ```
 
+If the page is reloaded during a job, the extension injects its content script again and retries once: from the start if the prompt wasn't sent yet, otherwise with `"resume": true`, which only waits for the reply in the reloaded conversation (so the prompt is never sent twice).
+
 An empty `images` array means the site answered with text only (a refusal or a clarifying question). The server reports this as a tool error and includes the text.
 
 ### `status`
 
-Returns `{ extensionVersion, browser, providers: ["gemini", ...], tabs: { "<provider>": "<url>" | null } }`. Through the hub, this is wrapped in `{ role, extensionConnected, extension, protocol, peers, jobsInQueue, browser }`.
+Returns `{ extensionVersion, browser, providers: ["gemini", ...], tabs: { "<provider>": "<url>" | null } }`. The extension adds `jobs` (its running jobs and their stage). Through the hub, this is wrapped in `{ role, extensionConnected, extension, protocol, peers, jobsInQueue, jobs: { active, recent }, browser }`; `jobs` lists the hub's queued and running jobs and the last 8 finished ones (`done`, `failed` or `cancelled`), which `bridge_status` shows.
 
 ### `diagnose`
 
@@ -83,3 +88,6 @@ Params: `{ provider, selectors }`. Returns selector match counts and a descripti
 | `BAD_PROVIDER` | The extension doesn't know the requested provider (update the extension) |
 | `SIGNED_OUT` | The provider redirected to its sign-in page |
 | `CLOSED` | The server is shutting down |
+| `CANCELLED` | The request was cancelled (2.2+) |
+
+Errors raised before anything reaches the browser (tool level): `REFERENCE_NOT_FOUND` (a reference path doesn't exist; the message lists similar files), `CLIPBOARD_EMPTY`, `BAD_REFERENCE`.
