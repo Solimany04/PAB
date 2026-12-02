@@ -30,7 +30,7 @@ Status markers: **(day 1)** is implemented in the first backend PR. **(planned)*
 | Web user (WebSocket) | One-time ticket from `POST /auth/ws-ticket/`, valid 60 s | `wss://<host>/ws/events/?ticket=<ticket>` (browsers cannot set WebSocket headers) |
 | PAB device (REST and WebSocket) | Device token, shown once when the device is created | `Authorization: Device <token>` |
 
-Device tokens look like `pabd_<43 url-safe chars>`. Only a SHA-256 hash is stored, with the first 12 characters kept as `token_prefix` so the user can tell tokens apart. Rotating a token makes the old one stop working at once. Deleting or revoking a device closes its link.
+Device tokens look like `pabd_<43 url-safe chars>`. Only a SHA-256 hash is stored, with the first 12 characters kept as `token_prefix` so the user can tell tokens apart. Rotating a token makes the old one stop working at once and closes the live link with 4401. Deleting a device closes its link with 4403. A device token never opens the user API, and a user token never opens the device link.
 
 ## REST endpoints
 
@@ -96,11 +96,20 @@ Login is throttled (10 per minute per client). Passwords go through Django's val
 
 Images go over HTTP multipart, never as base64 inside WebSocket frames. Maximum 25 MB per image; types `image/png`, `image/jpeg`, `image/webp`, `image/gif`.
 
-## Device link: `wss://<host>/ws/device/` (day 1: auth and hello; planned: jobs)
+## Device link: `wss://<host>/ws/device/` (day 1: auth, hello, status, heartbeats; planned: jobs)
 
 The PAB hub on the user's PC dials out to the dashboard, so no port is opened on the PC. Only the **hub** instance holds the link (peers never connect), so one PC is one connection. JSON text frames, each with `type`.
 
-The handshake is refused (close code 4401) without a valid `Authorization: Device <token>`. A second connection with the same token replaces the first (close code 4409 for the old one).
+The server accepts the handshake, then closes at once with a code the client can act on:
+
+| Close code | Meaning | Client should |
+|---|---|---|
+| 4401 | Missing, unknown or rotated token | Stop retrying until the token is changed |
+| 4403 | Device deleted in the dashboard | Stop retrying |
+| 4408 | No traffic for 70 s | Reconnect |
+| 4409 | Another connection with the same token took over | Stop (another PAB instance owns the link) |
+
+The first frame must be `hello`; anything else first gets an `error` frame. Provider entries with an unknown `state` are stored as `unknown`; an unknown `provider` makes the frame invalid.
 
 ### Device -> server
 
@@ -121,14 +130,14 @@ The handshake is refused (close code 4401) without a valid `Authorization: Devic
 { "type": "ping" }                                       // every 25 s; no traffic for 70 s means the link is dead
 { "type": "job.submit", "job": 42, "provider": "gemini", "prompt": "...", "aspect_ratio": "4:5" }
 { "type": "job.cancel", "job": 42 }
-{ "type": "error", "code": "BAD_FRAME", "message": "..." }
+{ "type": "error", "code": "BAD_FRAME" | "UNSUPPORTED", "message": "..." }  // UNSUPPORTED: job frames before job dispatch ships
 ```
 
 The device runs a `job.submit` through the same per-provider queue as MCP jobs, uploads each image to `POST /device/generations/{job}/images/`, then sends `job.done`. Reconnect with backoff 1 s, 2 s, 4 s ... up to 60 s, with jitter. Close code 4401 (bad token) or 4403 (device revoked) means stop retrying until the token is changed.
 
-## Browser events: `wss://<host>/ws/events/?ticket=<ticket>` (planned)
+## Browser events: `wss://<host>/ws/events/?ticket=<ticket>` (day 1: `device.updated`; planned: `generation.updated`)
 
-Server -> browser only:
+Server -> browser only. A bad, used or expired ticket closes with 4401. Get a new ticket for every reconnect.
 
 ```jsonc
 { "type": "device.updated", "device": { ...device } }

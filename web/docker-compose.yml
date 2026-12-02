@@ -1,0 +1,21 @@
+# Local services for the PAB Dashboard backend: `docker compose -f web/docker-compose.yml up -d`
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: pab
+      POSTGRES_PASSWORD: pab
+      POSTGRES_DB: pab
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pab-postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pab"]
+      interval: 5s
+      retries: 10
+  redis:  # optional: needed only when more than one backend process serves
+    image: redis:7
+    ports: ["127.0.0.1:6379:6379"]
+    profiles: [redis]
+
+volumes:
+  pab-postgres:
