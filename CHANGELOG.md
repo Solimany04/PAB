@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.3.0 - 2026-12-02
+
+### Added
+- Optional link to a PAB Dashboard (`server/src/cloud-link.js`, contract in `docs/DASHBOARD.md`, device protocol v1). Off by default; with it off nothing changes from 2.2.0. When enabled with a dashboard URL and device token, the hub instance (never a peer) dials out to `wss://<host>/ws/device/` with `Authorization: Device <token>`, sends `hello` and `status` (per-provider `ready`, `busy`, `no_tab`, `signed_out`, `error`, `unknown`), answers `ping`, and runs `job.submit` jobs through the existing per-provider queue, with `job.accepted`, `job.progress`, `job.done` / `job.failed` and `job.cancel`. Images are uploaded as multipart over REST (`POST /api/v1/device/generations/{job}/images/`), never inside WebSocket frames, and a local copy is saved. Final job frames wait for the link if it is down. Reconnects with backoff (1 s to 60 s, jitter); close code 4401/4403 (or HTTP 401/403) stops retrying until the token changes, and 4409 (another PAB with the same token took over) stops too, so two PCs sharing a token do not kick each other off in a loop. `error` frames (for example `UNSUPPORTED` from a dashboard without job dispatch yet) are logged and ignored.
+- Local jobs (run from Claude) can be added to the dashboard history (`POST /api/v1/device/generations/`, then their images).
+- New `cloud` settings section (Dashboard link): `enabled`, `url`, `deviceToken` (shown as a password field), `uploadLocalJobs`. Env: `PAB_CLOUD_ENABLED`, `PAB_CLOUD_URL`, `PAB_CLOUD_TOKEN`, `PAB_CLOUD_UPLOAD_LOCAL`. Changes apply without a restart.
+- `bridge_status` shows the dashboard link state.
+
+### Changed
+- The prompt, selectors, queueing and file saving of one generation moved from `tools.js` to `generation.js`, shared by the MCP tool and dashboard jobs. Generate requests carry a `meta` field (original prompt, aspect ratio, source) that the hub keeps and does not send to the extension. The bridge emits `job-state` and `generated` events.
+
+### Tests
+- 20 new tests (`cloud-link.test.js`) against a fake dashboard (`test/fake-dashboard.js`): auth header, hello/welcome, ping, status pushes, a web job end to end with upload, bad provider and prompt, cancel, upload failure, reconnect with a result delivered after it, 4401, 4409 and HTTP 403 stop, error frames tolerated, local job upload on and off, peers never connect.
+
 ## 2.2.0 - 2026-12-01
 
 Fixes from the first full Gemini test session on Edge (2026-12-01).

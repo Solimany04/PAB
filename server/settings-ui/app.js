@@ -66,7 +66,7 @@ function buildInput(field, id) {
   if (field.type === "integer") {
     return el("input", { id, type: "number", step: "1", min: field.min, max: field.max, inputmode: "numeric" });
   }
-  return el("input", { id, type: "text", spellcheck: "false", autocomplete: "off", placeholder: field.nullable ? "not set" : null });
+  return el("input", { id, type: field.secret ? "password" : "text", spellcheck: "false", autocomplete: "off", placeholder: field.nullable ? "not set" : null });
 }
 
 function sourceBadge(source) {
@@ -85,7 +85,7 @@ function renderField(field, sectionPath) {
   const source = state.sources[id];
   const effective = dig(state.values, [...sectionPath, field.key]);
   const envNote = source?.startsWith("env:")
-    ? el("div", { class: "note env" }, `Currently overridden by ${source.slice(4)} = `, el("code", { text: String(effective) }), ". Saving here has no effect until that variable is removed.")
+    ? el("div", { class: "note env" }, `Currently overridden by ${source.slice(4)} = `, el("code", { text: field.secret ? "(hidden)" : String(effective) }), ". Saving here has no effect until that variable is removed.")
     : null;
 
   const reset = el("button", {
@@ -132,9 +132,10 @@ function render() {
   const warnings = [state.fileError, ...state.warnings].filter(Boolean);
   $("#warnings").replaceChildren(...warnings.map((w) => el("div", { class: "note warn", text: w })));
 
-  const { server, providers } = state.schema;
+  const { server, cloud, providers } = state.schema;
   $("#sections").replaceChildren(
     renderSection(server, ["server"]),
+    cloud ? renderSection(cloud, ["cloud"]) : null,
     el("h2", { class: "group", text: "Providers" }),
     ...providers.map((p) => renderSection(p, ["providers", p.id], "provider"))
   );

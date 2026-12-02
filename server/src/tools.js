@@ -1,26 +1,10 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { z } from "zod";
 import { expandHome } from "./config.js";
-import { buildPrompt, slug } from "./prompt.js";
-import { imageInfo, extensionFor } from "./images.js";
 import { resolveReferences } from "./references.js";
+import { loadSelectors, runGeneration, saveImages } from "./generation.js";
 import { PROVIDERS, PROVIDER_IDS, providerById } from "./providers.js";
 
-/** Loads selector overrides. Missing or invalid file => null (the extension uses its built-in defaults). */
-export async function loadSelectors(file, log) {
-  try {
-    const raw = JSON.parse(await fs.readFile(file, "utf8"));
-    const out = {};
-    for (const [k, v] of Object.entries(raw)) {
-      if (Array.isArray(v) && v.every((s) => typeof s === "string")) out[k] = v;
-    }
-    return out;
-  } catch (e) {
-    if (e.code !== "ENOENT") log.warn(`ignoring selectors file ${file}: ${e.message}`);
-    return null;
-  }
-}
+export { loadSelectors };
 
 /** Sends MCP progress notifications when the client asked for them (keeps long calls alive). */
 function progressReporter(extra, log) {
@@ -48,6 +32,15 @@ export function describeJobs(jobs, now = Date.now()) {
     lines.push(`  - ${j.state}: ${j.provider}, ${ago(now - j.endedAt)} ago${j.error ? ` - ${j.error.split("\n")[0].slice(0, 120)}` : ""}`);
   }
   return lines.length ? ["Jobs:", ...lines] : ["Jobs: none yet"];
+}
+
+/** bridge_status line for the optional dashboard link (the hub reports it). */
+export function describeCloud(cloud, role = "hub") {
+  if (!cloud) return role === "hub" ? "Dashboard link: off" : "Dashboard link: (held by the main instance)";
+  if (!cloud.enabled) return "Dashboard link: off (local only)";
+  const where = cloud.host ? ` ${cloud.host}` : "";
+  if (cloud.state === "connected") return `Dashboard link: connected to${where} (device ${cloud.device ?? "?"}${cloud.webJobs ? `, ${cloud.webJobs} web job(s) running` : ""})`;
+  return `Dashboard link: ${cloud.state}${cloud.detail ? ` - ${cloud.detail}` : ""}`;
 }
 
 const errorResult = (text) => ({ isError: true, content: [{ type: "text", text }] });
@@ -105,42 +98,28 @@ export function registerTools(server, { bridge, getConfig, log }) {
       const config = getConfig();
       const progress = progressReporter(extra, log);
       const provider = providerById(args.provider || config.defaultProvider);
-      const settings = config.providers[provider.id];
       try {
         const { images: references, notes: referenceNotes } = await resolveReferences(args, { outputDir: expandHome(config.outputDir) });
-        const text = buildPrompt({ ...args, hasReferences: references.length > 0 });
-        const selectors = await loadSelectors(settings.selectorsFile, log);
         progress(`Sending prompt to ${provider.name}`);
 
-        const result = await bridge.call(
-          "generate",
-          { provider: provider.id, text, images: references, newChat: args.new_chat ?? true, selectors, fullSize: settings.fullSize },
-          { timeout: config.timeoutMs, onProgress: progress, signal: extra?.signal }
-        );
+        const result = await runGeneration({ bridge, config, log }, {
+          provider, prompt: args.prompt, aspectRatio: args.aspect_ratio, rawPrompt: args.raw_prompt, references, newChat: args.new_chat ?? true,
+        }, { onProgress: progress, signal: extra?.signal });
 
         if (!result?.images?.length) {
           return errorResult(`${provider.name} returned no image.${result?.text ? `\n${provider.name} replied:\n${result.text}` : ""}`);
         }
 
-        const dir = path.resolve(expandHome(args.output_dir || config.outputDir));
-        await fs.mkdir(dir, { recursive: true });
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        const prefix = slug(args.filename_prefix || args.prompt);
-
+        const saved = await saveImages(result.images, { dir: args.output_dir || config.outputDir, name: args.filename_prefix || args.prompt });
         const lines = [];
         const previews = [];
         let budget = config.maxInlineBytes;
-        for (const [i, img] of result.images.entries()) {
-          const buf = Buffer.from(img.base64, "base64");
-          const info = imageInfo(buf);
-          const suffix = result.images.length > 1 ? `-${i + 1}` : "";
-          const file = path.join(dir, `${prefix}-${stamp}${suffix}.${extensionFor(info, img.mimeType)}`);
-          await fs.writeFile(file, buf);
-          const size = info ? `${info.width}x${info.height} ${info.format}` : img.mimeType;
-          lines.push(`- ${file} (${size}, ${(buf.length / 1024).toFixed(0)} KB, via ${img.method || "unknown"})`);
-          if (img.base64.length <= budget) {
-            previews.push({ type: "image", data: img.base64, mimeType: img.mimeType || "image/png" });
-            budget -= img.base64.length;
+        for (const s of saved) {
+          const size = s.info ? `${s.info.width}x${s.info.height} ${s.info.format}` : s.mimeType;
+          lines.push(`- ${s.file} (${size}, ${(s.buf.length / 1024).toFixed(0)} KB, via ${s.method})`);
+          if (s.base64.length <= budget) {
+            previews.push({ type: "image", data: s.base64, mimeType: s.mimeType });
+            budget -= s.base64.length;
           }
         }
         const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -180,6 +159,7 @@ export function registerTools(server, { bridge, getConfig, log }) {
           `Instance role: ${bridge.role}${s.peers ? `, ${s.peers} peer(s)` : ""}`,
           `Jobs in queue: ${s.jobsInQueue}`,
           ...describeJobs(s.jobs),
+          describeCloud(s.cloud, bridge.role),
           `Full-size mode: ${config.fullSize}`,
           `Output folder: ${config.outputDir}`,
           `Settings file: ${config.configFile}${config.configFileExists ? "" : " (not created; using defaults)"}`,

@@ -35,6 +35,7 @@ export function loadConfig(env = process.env, { file = configPath(env) } = {}) {
     /** Full-size mode of the default provider (each provider has its own in `providers`). */
     fullSize: preferred.fullSize,
     providers: values.providers,
+    cloud: values.cloud,
     configFile: file,
     configFileExists: read.exists,
     sources,
