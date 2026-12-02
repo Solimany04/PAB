@@ -3,7 +3,8 @@ import path from "node:path";
 import { z } from "zod";
 import { expandHome } from "./config.js";
 import { buildPrompt, slug } from "./prompt.js";
-import { imageInfo, extensionFor, readReference } from "./images.js";
+import { imageInfo, extensionFor } from "./images.js";
+import { resolveReferences } from "./references.js";
 import { PROVIDERS, PROVIDER_IDS, providerById } from "./providers.js";
 
 /** Loads selector overrides. Missing or invalid file => null (the extension uses its built-in defaults). */
@@ -32,6 +33,23 @@ function progressReporter(extra, log) {
   };
 }
 
+const ago = (ms) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)} min`);
+
+/** bridge_status lines for the hub's job list (running, queued, last finished). */
+export function describeJobs(jobs, now = Date.now()) {
+  if (!jobs) return [];
+  const lines = [];
+  for (const j of jobs.active || []) {
+    lines.push(j.state === "running"
+      ? `  - running: ${j.provider} for ${ago(now - j.startedAt)} - ${j.stage}`
+      : `  - queued: ${j.provider} (waiting ${ago(now - j.queuedAt)})`);
+  }
+  for (const j of (jobs.recent || []).slice(0, 5)) {
+    lines.push(`  - ${j.state}: ${j.provider}, ${ago(now - j.endedAt)} ago${j.error ? ` - ${j.error.split("\n")[0].slice(0, 120)}` : ""}`);
+  }
+  return lines.length ? ["Jobs:", ...lines] : ["Jobs: none yet"];
+}
+
 const errorResult = (text) => ({ isError: true, content: [{ type: "text", text }] });
 const providerList = PROVIDERS.map((p) => `${p.id} (${p.name}${p.status === "stable" ? "" : `, ${p.status}`})`).join(", ");
 const providerArg = (config) =>
@@ -53,12 +71,28 @@ export function registerTools(server, { bridge, getConfig, log }) {
       description:
         "Generate or edit images with the user's own signed-in image generation account (Gemini, ChatGPT, Microsoft Copilot or Grok) " +
         "through the PAB browser extension, with no API key. Write a complete, descriptive prompt. " +
-        "Pass local image paths in reference_images to edit a photo or use it as a reference. " +
+        "To edit a photo or use images as references, pass them in reference_images. " +
+        "Images the user attached or pasted into this chat are not files Claude can send, so use the cheap references: " +
+        '"clipboard" (the image the user copied or pasted; ask them to copy it if needed) or "recent" (the newest image they saved or downloaded), ' +
+        "or a file name or path (PAB searches Downloads, Pictures and OneDrive if the path is wrong). " +
         "Use new_chat=false to keep refining the previous result in the same chat. Returns saved file paths, pixel sizes and a preview.",
       inputSchema: {
         prompt: z.string().min(1).max(8000).describe("What to generate, or the edit to make to the reference image(s)"),
         provider: providerArg(startup),
-        reference_images: z.array(z.string()).max(10).optional().describe("Absolute paths of local images to attach"),
+        reference_images: z.array(z.string()).max(10).optional().describe(
+          'Reference images, each one of: "clipboard" (image or image file on the clipboard), "recent" (newest image saved in ' +
+          'Downloads/Desktop/Pictures/Screenshots/OneDrive Pictures in the last 24 h; "recent:2" = the two newest), ' +
+          "a local path or just a file name (searched in those folders), or an http(s) URL"
+        ),
+        reference_image_urls: z.array(z.string()).max(10).optional().describe("http(s) URLs of reference images to download"),
+        reference_images_base64: z.array(z.object({
+          data: z.string().describe("base64 bytes or a data: URL"),
+          mime_type: z.string().optional(),
+          name: z.string().optional(),
+        })).max(10).optional().describe(
+          "Last resort, for images that exist only in Claude's own sandbox: inline image data. Every character costs output tokens, " +
+          "so only use it for small images (downscale to about 512 px JPEG first); prefer clipboard/recent/path"
+        ),
         aspect_ratio: z.string().max(20).optional().describe("e.g. 1:1, 4:5, 9:16, 16:9 (added to the prompt)"),
         new_chat: z.boolean().optional().default(true).describe("true = fresh chat; false = continue the last one on the same site"),
         raw_prompt: z.boolean().optional().default(false).describe("Send the prompt exactly as written"),
@@ -73,7 +107,7 @@ export function registerTools(server, { bridge, getConfig, log }) {
       const provider = providerById(args.provider || config.defaultProvider);
       const settings = config.providers[provider.id];
       try {
-        const references = await Promise.all((args.reference_images || []).map(readReference));
+        const { images: references, notes: referenceNotes } = await resolveReferences(args, { outputDir: expandHome(config.outputDir) });
         const text = buildPrompt({ ...args, hasReferences: references.length > 0 });
         const selectors = await loadSelectors(settings.selectorsFile, log);
         progress(`Sending prompt to ${provider.name}`);
@@ -81,7 +115,7 @@ export function registerTools(server, { bridge, getConfig, log }) {
         const result = await bridge.call(
           "generate",
           { provider: provider.id, text, images: references, newChat: args.new_chat ?? true, selectors, fullSize: settings.fullSize },
-          { timeout: config.timeoutMs, onProgress: progress }
+          { timeout: config.timeoutMs, onProgress: progress, signal: extra?.signal }
         );
 
         if (!result?.images?.length) {
@@ -111,7 +145,8 @@ export function registerTools(server, { bridge, getConfig, log }) {
         }
         const seconds = ((Date.now() - started) / 1000).toFixed(1);
         log.info(`${provider.id}: generated ${result.images.length} image(s) in ${seconds}s`);
-        const note = result.text ? `\n\n${provider.name}'s reply: ${result.text}` : "";
+        const refs = referenceNotes.length ? `\n\nReference images: ${referenceNotes.join(" ")}` : "";
+        const note = (result.text ? `\n\n${provider.name}'s reply: ${result.text}` : "") + refs;
         return {
           content: [{ type: "text", text: `Saved ${result.images.length} image(s) from ${provider.name} in ${seconds}s:\n${lines.join("\n")}${note}` }, ...previews],
         };
@@ -144,6 +179,7 @@ export function registerTools(server, { bridge, getConfig, log }) {
           }),
           `Instance role: ${bridge.role}${s.peers ? `, ${s.peers} peer(s)` : ""}`,
           `Jobs in queue: ${s.jobsInQueue}`,
+          ...describeJobs(s.jobs),
           `Full-size mode: ${config.fullSize}`,
           `Output folder: ${config.outputDir}`,
           `Settings file: ${config.configFile}${config.configFileExists ? "" : " (not created; using defaults)"}`,

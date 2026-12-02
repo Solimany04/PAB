@@ -41,6 +41,11 @@
     "[class*=\"loading\" i]",
     "[class*=\"shimmer\" i]"
   ],
+  "inputArea": [
+    "form",
+    "[data-testid=\"composer\"]",
+    "#userInput-container"
+  ],
   "uploadPreview": [
     "[data-testid*=\"attachment\" i]",
     "button[aria-label*=\"Remove\" i]",
@@ -48,6 +53,9 @@
   ],
   "fileInput": [
     "input[type=\"file\"]"
+  ],
+  "removeAttachment": [
+    "button[aria-label*=\"Remove\" i]"
   ],
   "signedOut": [
     "button[aria-label*=\"Sign in\" i]",

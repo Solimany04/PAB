@@ -18,9 +18,40 @@
   const safeAll = (sel, root) => { try { return root.querySelectorAll(sel); } catch { return []; } };
   const first = (sels, root = document) => { for (const s of sels) { const el = safeAll(s, root)[0]; if (el) return el; } return null; };
   const all = (sels, root = document) => { for (const s of sels) { const els = safeAll(s, root); if (els.length) return [...els]; } return []; };
+  /**
+   * The site keeps some elements in the page while hidden (Gemini has an idle [role=progressbar]),
+   * so "loading" and "stop" only count when they are actually rendered.
+   */
+  function visible(el) {
+    if (!el?.isConnected) return false;
+    if (typeof el.checkVisibility === "function") {
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    } else if (!el.getClientRects().length) {
+      return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  const firstVisible = (sels, root = document) => {
+    for (const s of sels) for (const el of safeAll(s, root)) if (visible(el)) return el;
+    return null;
+  };
+
+  // ---------------- the current job (for cancelling) ----------------
+  let job = null; // { id, cancelled }
+  const cancelled = () => Object.assign(new Error("Cancelled."), { code: "CANCELLED" });
+  const checkCancelled = () => { if (job?.cancelled) throw cancelled(); };
+
+  /** Polls fn until it returns something truthy or the timeout passes. Stops early when the job is cancelled. */
   async function waitFor(fn, timeout, every = 400) {
     const end = Date.now() + timeout;
-    while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(every); }
+    while (Date.now() < end) {
+      checkCancelled();
+      const v = fn();
+      if (v) return v;
+      await sleep(every);
+    }
+    checkCancelled();
     return null;
   }
 
@@ -68,29 +99,142 @@
   }
 
   // ---------------- composing the prompt ----------------
-  /** Pastes the files into the prompt box; if the site ignores the paste, falls back to its file input. */
+  /** The composer around the prompt box. Attachment previews are only counted here, not in sent messages. */
+  const inputArea = (editor) => (list("inputArea").length && editor.closest(list("inputArea").join(","))) || editor.closest("form") || editor.parentElement?.parentElement || document;
+
+  /** How many attachments the composer shows: matching preview elements, or attached images. */
+  function attachmentCount(area) {
+    const previews = all(list("uploadPreview"), area).length;
+    const imgs = [...area.querySelectorAll("img")].filter((i) => /^(blob|data):/.test(srcOf(i))).length;
+    return Math.max(previews, imgs);
+  }
+
+  const isImageInput = (i) => i instanceof HTMLInputElement && i.type === "file" && !i.disabled && (!i.accept || /image/i.test(i.accept));
+
+  /** The best file input for images: marked by the picker hook, else one that accepts images (multiple if needed). */
+  function findImageInput(count) {
+    const marked = [...document.querySelectorAll('input[type="file"][data-pab-picker]')]
+      .sort((a, b) => Number(b.dataset.pabPicker) - Number(a.dataset.pabPicker))[0];
+    if (marked) return marked;
+    const inputs = list("fileInput").flatMap((s) => [...safeAll(s, document)]).filter(isImageInput);
+    return inputs.find((i) => /image/i.test(i.accept) && (count < 2 || i.multiple)) || inputs.find((i) => count < 2 || i.multiple) || inputs[0] || null;
+  }
+
+  function setInputFiles(input, dt) {
+    input.files = dt.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  const closeMenus = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+
+  /**
+   * Opens the site's upload menu (Gemini's "+"/"Upload & tools") so it adds its file inputs to the
+   * page, then, if no image input appeared, clicks the menu's upload entry while the page hook
+   * keeps the system file picker closed and marks the input the site wanted to open.
+   */
+  async function revealFileInput(count) {
+    const menu = first(list("uploadMenu"));
+    if (!menu) return null;
+    window.postMessage({ __pab: "armPicker", ms: 8000 }, location.origin);
+    try {
+      menu.click();
+      let input = await waitFor(() => findImageInput(count), 2500, 150);
+      if (!input) {
+        const item = await waitFor(() => first(list("uploadMenuItem")), 2500, 150);
+        if (item) {
+          item.click();
+          input = await waitFor(() => findImageInput(count), 3000, 150);
+        }
+      }
+      return input;
+    } finally {
+      window.postMessage({ __pab: "disarmPicker" }, location.origin);
+      closeMenus();
+    }
+  }
+
+  function dropFiles(target, dt) {
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }
+  }
+
+  /**
+   * Attaches the reference images, trying in turn: paste into the prompt box, the site's file input
+   * (revealing it through the upload menu if needed), and dropping the files on the composer.
+   * Each step only runs if the previous one didn't show the attachments.
+   */
   async function attachImages(editor, images) {
-    const before = all(list("uploadPreview")).length;
+    const area = inputArea(editor);
+    const before = attachmentCount(area);
     const target = before + images.length;
     const files = () => { const dt = new DataTransfer(); images.forEach((img) => dt.items.add(b64ToFile(img))); return dt; };
+    const shown = (ms) => waitFor(() => attachmentCount(area) >= target, ms);
+    const tried = [];
 
     editor.focus();
     editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files(), bubbles: true, cancelable: true }));
-    let shown = await waitFor(() => all(list("uploadPreview")).length >= target, 8000);
+    tried.push("paste");
+    let ok = await shown(6000);
 
-    if (!shown) {
-      const input = first(list("fileInput"));
+    if (!ok) {
+      let input = findImageInput(images.length);
+      if (!input) input = await revealFileInput(images.length);
       if (input) {
-        input.files = files().files;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-        shown = await waitFor(() => all(list("uploadPreview")).length >= target, 15000);
+        setInputFiles(input, files());
+        tried.push("file input");
+        ok = await shown(15000);
       }
     }
-    if (!shown) throw new Error(`${PROVIDER.name} didn't accept the reference image(s). Check the uploadPreview and fileInput selectors with diagnose_page.`);
-    const area = editor.closest("form, .input-area, input-area-v2, .input-area-container") || document;
-    await waitFor(() => !first(list("loading"), area), 45000);
+    if (!ok) {
+      dropFiles(editor, files());
+      if (area !== document && area !== editor) dropFiles(area, files());
+      tried.push("drop");
+      ok = await shown(8000);
+    }
+    if (!ok) {
+      throw new Error(`${PROVIDER.name} didn't accept the reference image(s) (tried ${tried.join(", ")}). ` +
+        "Run diagnose_page and check the uploadPreview, fileInput and uploadMenu selectors.");
+    }
+    // wait for the upload itself (a visible spinner on the attachment)
+    await waitFor(() => !firstVisible(list("loading"), area), 45000);
     await sleep(800);
+  }
+
+  /** Empties the prompt box and removes pending attachments, so a failed job leaves nothing behind. */
+  async function clearComposer(editor = first(list("input"))) {
+    if (!editor) return;
+    const area = inputArea(editor);
+    for (let i = 0; i < 10; i++) {
+      const previews = all(list("uploadPreview"), area);
+      const btn = previews.map((p) => first(list("removeAttachment"), p) || first(list("removeAttachment"), p.parentElement || p)).find(Boolean)
+        || (previews.length ? first(list("removeAttachment"), area) : null);
+      if (!btn) break;
+      btn.click();
+      await sleep(250);
+    }
+    if (editor.tagName === "TEXTAREA") {
+      if (!editor.value) return;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(editor, "");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    if (!(editor.innerText || "").trim()) return;
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try { document.execCommand("delete", false); } catch {}
+    if ((editor.innerText || "").trim()) {
+      const p = document.createElement("p");
+      p.append(document.createElement("br"));
+      editor.replaceChildren(p);
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+    }
+    await sleep(200);
   }
 
   async function setPrompt(editor, text) {
@@ -220,34 +364,50 @@
   const signedOutHint = () => (first(list("signedOut")) ? ` It looks like you're signed out: sign in at ${PROVIDER.home} in this browser.` : "");
 
   // ---------------- main flow ----------------
-  let busy = false;
-
-  async function generate({ jobId, text, images, selectors, fullSize = "download", timeout = 300000 }) {
-    if (busy) throw new Error(`The ${PROVIDER.name} tab is busy with another request.`);
-    busy = true;
+  /**
+   * resume: the tab was reloaded while a job ran (after the prompt was sent), so don't compose
+   * anything; wait for the reply in the conversation the tab shows now.
+   */
+  async function generate({ jobId, text, images, selectors, fullSize = "download", timeout = 300000, resume = false }) {
+    if (job) throw new Error(`The ${PROVIDER.name} tab is busy with another request.`);
+    job = { id: jobId, cancelled: false };
     useSelectors(selectors);
-    const progress = (stage) => chrome.runtime.sendMessage({ type: "progress", jobId, stage }).catch(() => {});
+    const progress = (stage, extra) => chrome.runtime.sendMessage({ type: "progress", jobId, stage, ...extra }).catch(() => {});
+    let editor = null;
+    let sent = resume;
     try {
-      const editor = await waitFor(() => first(list("input")), 30000);
+      editor = await waitFor(() => first(list("input")), 30000);
       if (!editor) throw new Error(`Couldn't find ${PROVIDER.name}'s prompt box.${signedOutHint() || " Run diagnose_page to check the selectors."}`);
 
-      const before = responses().length;
-      if (images?.length) {
-        progress(`Attaching ${images.length} reference image(s)`);
-        await attachImages(editor, images);
+      let before = 0;
+      if (!resume) {
+        // leftovers from an earlier job (newChat=false keeps the page) must not be sent along
+        await clearComposer(editor);
+        before = responses().length;
+        if (images?.length) {
+          progress(`Attaching ${images.length} reference image(s)`);
+          await attachImages(editor, images);
+        }
+        checkCancelled();
+        await setPrompt(editor, text);
+
+        progress("Sending prompt");
+        const send = await waitFor(() => {
+          const b = first(list("send"));
+          return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" ? b : null;
+        }, 30000);
+        checkCancelled();
+        if (send) send.click();
+        else editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+        sent = true;
+        progress("Prompt sent", { sent: true });
+
+        const started = await waitFor(() => responses().length > before, 60000);
+        if (!started) throw new Error(`${PROVIDER.name} didn't start answering (the prompt may not have been sent).${signedOutHint()}`);
+      } else {
+        const found = await waitFor(() => responses().length > 0, 30000);
+        if (!found) throw new Error(`The ${PROVIDER.name} tab was reloaded during the job and the conversation is gone; run the request again.`);
       }
-      await setPrompt(editor, text);
-
-      progress("Sending prompt");
-      const send = await waitFor(() => {
-        const b = first(list("send"));
-        return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" ? b : null;
-      }, 30000);
-      if (send) send.click();
-      else editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
-
-      const started = await waitFor(() => responses().length > before, 60000);
-      if (!started) throw new Error(`${PROVIDER.name} didn't start answering (the prompt may not have been sent).${signedOutHint()}`);
       progress(`${PROVIDER.name} is generating`);
 
       // done = not generating, and images (or text, if the site refused) unchanged for a few seconds
@@ -255,20 +415,39 @@
       let stable = 0, lastSig = "";
       while (Date.now() < end) {
         await sleep(1000);
+        checkCancelled();
         const resp = responses().at(-1);
         if (!resp) continue;
         const imgs = responseImages(resp);
         const sig = imgs.map(srcOf).join("|") + "#" + (scopeOf(resp).innerText || "").length;
-        const working = !!first(list("stop")) || !!first(list("loading"), scopeOf(resp));
+        const working = !!firstVisible(list("stop")) || !!firstVisible(list("loading"), scopeOf(resp));
         stable = !working && sig === lastSig ? stable + 1 : 0;
         lastSig = sig;
         if (imgs.length && stable >= 3) return await collect(resp, imgs, fullSize, progress);
         if (!imgs.length && stable >= 10) return { images: [], text: cleanText(resp) };
       }
       throw new Error(`Timed out waiting for ${PROVIDER.name} to finish the image.`);
+    } catch (e) {
+      if (job?.cancelled && sent) firstVisible(list("stop"))?.click(); // stop the site generating
+      // a failed or cancelled job must not leave its prompt or attachments in the composer
+      if (!sent) await clearComposer(editor).catch(() => {});
+      throw job?.cancelled ? cancelled() : e;
     } finally {
-      busy = false;
+      job = null;
     }
+  }
+
+  function cancel({ jobId }) {
+    if (!job || (jobId && job.id !== jobId)) return { running: false };
+    job.cancelled = true;
+    return { running: true };
+  }
+
+  /** Before the worker navigates this tab: empty the composer and let the page go without a "Leave site?" prompt. */
+  async function prepareNavigation() {
+    window.postMessage({ __pab: "allowUnload", ms: 10000 }, location.origin);
+    if (!job) await clearComposer().catch(() => {});
+    return { ok: true };
   }
 
   // ---------------- diagnostics ----------------
@@ -294,7 +473,13 @@
     useSelectors(selectors);
     const matches = {};
     for (const [key, sels] of Object.entries(SEL)) {
-      matches[key] = sels.map((s) => { try { return `${document.querySelectorAll(s).length}  ${s}`; } catch { return `invalid  ${s}`; } });
+      matches[key] = sels.map((s) => {
+        try {
+          const els = [...document.querySelectorAll(s)];
+          const shown = els.filter(visible).length;
+          return `${els.length}${shown !== els.length ? ` (${shown} visible)` : ""}  ${s}`;
+        } catch { return `invalid  ${s}`; }
+      });
     }
     const resp = responses().at(-1);
     const scope = resp && scopeOf(resp);
@@ -304,7 +489,10 @@
       provider: PROVIDER.id,
       url: location.href,
       signedIn: !first(list("signedOut")),
-      generating: !!first(list("stop")),
+      generating: !!firstVisible(list("stop")),
+      busy: job ? { jobId: job.id, cancelled: job.cancelled } : null,
+      readyState: document.readyState,
+      visibility: document.visibilityState,
       responses: responses().length,
       matches,
       lastResponse: resp && {
@@ -313,6 +501,19 @@
         buttons: [...scope.querySelectorAll("button")].map(describe).slice(0, 40),
         downloadButtonFound: imgs[0] ? !!findDownloadButton(imgs[0]) : false,
       },
+      composer: (() => {
+        const editor = first(list("input"));
+        if (!editor) return null;
+        const area = inputArea(editor);
+        return {
+          area: area === document ? "document" : area.tagName.toLowerCase() + (area.className ? "." + String(area.className).trim().split(/\s+/).slice(0, 2).join(".") : ""),
+          text: (editor.innerText || editor.value || "").trim().slice(0, 80),
+          attachments: attachmentCount(area),
+          uploadMenuFound: !!first(list("uploadMenu")),
+          fileInputs: [...document.querySelectorAll('input[type="file"]')].map((i) => ({ accept: (i.accept || "").slice(0, 40), multiple: i.multiple, class: i.className || undefined })),
+          previewTree: [...area.querySelectorAll('[class*="preview" i], [class*="attachment" i], [class*="uploader" i]')].slice(0, 12).map((e) => e.tagName.toLowerCase() + "." + String(e.className).trim().split(/\s+/).slice(0, 2).join(".")),
+        };
+      })(),
       inputCandidates: [...document.querySelectorAll('textarea, [contenteditable="true"]')].map((e) => ({ ...describe(e), id: e.id || undefined })).slice(0, 5),
       downloadLikeButtonsOnPage: [...document.querySelectorAll("button")]
         .filter((b) => /download/i.test(b.getAttribute("aria-label") || b.getAttribute("title") || b.getAttribute("mattooltip") || b.textContent || ""))
@@ -320,13 +521,18 @@
     };
   }
 
+  const HANDLERS = { generate, diagnose, cancel, prepareNavigation };
+
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-    if (msg?.type === "ping") { reply({ ok: true, provider: PROVIDER.id }); return; }
-    const handler = msg?.type === "generate" ? generate : msg?.type === "diagnose" ? diagnose : null;
+    if (msg?.type === "ping") {
+      reply({ ok: true, provider: PROVIDER.id, ready: document.readyState !== "loading" && !!first(list("input")), busy: !!job });
+      return;
+    }
+    const handler = HANDLERS[msg?.type];
     if (!handler) return;
     Promise.resolve()
       .then(() => handler(msg))
-      .then((result) => reply({ ok: true, result }), (e) => reply({ ok: false, error: String(e?.message || e) }));
+      .then((result) => reply({ ok: true, result }), (e) => reply({ ok: false, error: String(e?.message || e), code: e?.code }));
     return true;
   });
 })();

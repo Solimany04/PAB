@@ -45,14 +45,41 @@
     ".image-loading",
     "processing-state"
   ],
+  "inputArea": [
+    "input-area-v2",
+    ".input-area-container",
+    "input-container",
+    "fieldset.input-area-container"
+  ],
   "uploadPreview": [
     "uploader-file-preview",
     "[data-test-id=\"file-preview\"]",
     ".file-preview-container",
+    ".attachment-preview-wrapper img",
+    ".attachment-preview-wrapper > *",
     ".attachment-preview img"
   ],
   "fileInput": [
+    "input[type=\"file\"][accept*=\"image\"]",
+    "input.hidden-file-input",
     "input[type=\"file\"]"
+  ],
+  "uploadMenu": [
+    "button[aria-label=\"Upload & tools\"]",
+    "button[aria-label*=\"upload\" i]",
+    "button[aria-label*=\"Add files\" i]",
+    ".leading-actions-wrapper button.menu-button, .leading-actions-wrapper gem-icon-button button"
+  ],
+  "uploadMenuItem": [
+    "[data-test-id=\"local-images-files-uploader-button\"]",
+    "[aria-label*=\"Upload files\" i]",
+    "gem-menu-item[aria-label^=\"Files\" i]",
+    "[role=\"menuitem\"][aria-label*=\"Upload\" i]"
+  ],
+  "removeAttachment": [
+    "button[aria-label*=\"Remove\" i]",
+    "button[aria-label*=\"Delete\" i]",
+    "button.cancel-button"
   ],
   "signedOut": [
     "a[href*=\"accounts.google.com/ServiceLogin\"]"

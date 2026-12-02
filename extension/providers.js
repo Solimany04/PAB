@@ -18,7 +18,13 @@
 //   textPrefix       RegExp stripped from the start of the reply text (screen reader labels)
 //   imagePrompt      whether the server should prepend "Generate an image:" to short prompts
 //   minImageSize     smallest natural width/height accepted as a generated image
-//   selectors        CSS selector lists, tried in order
+//   selectors        CSS selector lists, tried in order. Optional keys:
+//                      inputArea       the composer around the prompt box; attachment previews are only
+//                                      counted inside it (sent messages can show the same previews)
+//                      uploadMenu      button that opens the site's upload menu (Gemini adds its file
+//                                      inputs to the page only once that menu is open)
+//                      uploadMenuItem  the menu entry that would open the file picker
+//                      removeAttachment  button that removes a pending attachment from the composer
 (function (root) {
   const PROVIDERS = {
     gemini: {
@@ -40,9 +46,17 @@
         responseImages: ["generated-image img", "single-image img", ".generated-image img", "img.image"],
         imageContainer: ["generated-image", "single-image", ".generated-image", ".image-container"],
         downloadButton: ['button[data-test-id="download-generated-image-button"]', 'button[aria-label*="full size" i]', 'button[aria-label*="Download" i]', '[mattooltip*="Download" i]'],
+        // Gemini keeps a [role=progressbar] in the page while idle; only visible ones count (see content.js)
         loading: ['[role="progressbar"]', "mat-spinner", ".loading", ".image-loading", "processing-state"],
-        uploadPreview: ["uploader-file-preview", '[data-test-id="file-preview"]', ".file-preview-container", ".attachment-preview img"],
-        fileInput: ['input[type="file"]'],
+        inputArea: ["input-area-v2", ".input-area-container", "input-container", "fieldset.input-area-container"],
+        // seen live 2026-12-01: an upload adds children to .attachment-preview-wrapper inside input-area-v2
+        uploadPreview: ["uploader-file-preview", '[data-test-id="file-preview"]', ".file-preview-container", ".attachment-preview-wrapper img", ".attachment-preview-wrapper > *", ".attachment-preview img"],
+        // seen live 2026-12-01: no file input until the "Upload & tools" menu opens; it then adds
+        // hidden inputs (input.hidden-file-input), one of them accept="image/*"
+        fileInput: ['input[type="file"][accept*="image"]', 'input.hidden-file-input', 'input[type="file"]'],
+        uploadMenu: ['button[aria-label="Upload & tools"]', 'button[aria-label*="upload" i]', 'button[aria-label*="Add files" i]', ".leading-actions-wrapper button.menu-button, .leading-actions-wrapper gem-icon-button button"],
+        uploadMenuItem: ['[data-test-id="local-images-files-uploader-button"]', '[aria-label*="Upload files" i]', 'gem-menu-item[aria-label^="Files" i]', '[role="menuitem"][aria-label*="Upload" i]'],
+        removeAttachment: ['button[aria-label*="Remove" i]', 'button[aria-label*="Delete" i]', "button.cancel-button"],
         signedOut: ['a[href*="accounts.google.com/ServiceLogin"]'],
       },
     },
@@ -68,7 +82,9 @@
         imageContainer: ['[class*="group/imagegen-image"]', "figure", "div.relative"],
         downloadButton: ['button[aria-label*="Download" i]'],
         loading: ['[class*="loading-shimmer"]', '[role="progressbar"]'],
+        inputArea: ["form", '[data-testid="composer"]'],
         uploadPreview: ['[data-testid*="attachment" i]', 'button[aria-label*="Remove file" i]', 'div[class*="file-tile"]'],
+        removeAttachment: ['button[aria-label*="Remove file" i]', 'button[aria-label*="Remove" i]'],
         fileInput: ['input[type="file"]'],
         signedOut: ['button[data-testid="login-button"]', 'a[href*="/auth/login"]'],
       },
@@ -94,8 +110,10 @@
         imageContainer: ["figure", 'div[class*="image" i]'],
         downloadButton: ['button[aria-label*="Download" i]', 'button[title*="Download" i]'],
         loading: ['[role="progressbar"]', '[class*="loading" i]', '[class*="shimmer" i]'],
+        inputArea: ["form", '[data-testid="composer"]', "#userInput-container"],
         uploadPreview: ['[data-testid*="attachment" i]', 'button[aria-label*="Remove" i]', 'img[alt*="Uploaded" i]'],
         fileInput: ['input[type="file"]'],
+        removeAttachment: ['button[aria-label*="Remove" i]'],
         signedOut: ['button[aria-label*="Sign in" i]', 'button[title*="Sign in" i]'],
       },
     },
@@ -119,8 +137,10 @@
         imageContainer: ['div[class*="image" i]', "figure"],
         downloadButton: ['button[aria-label*="Download" i]'],
         loading: ['[role="progressbar"]', '[class*="animate-pulse"]'],
+        inputArea: ["form"],
         uploadPreview: ['[data-testid*="attachment" i]', 'button[aria-label*="Remove" i]', 'img[alt*="Uploaded" i]'],
         fileInput: ['input[type="file"]'],
+        removeAttachment: ['button[aria-label*="Remove" i]'],
         signedOut: ['a[href*="sign-in"]', 'a[href*="accounts.x.ai"]'],
       },
     },

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { imageInfo, extensionFor, readReference } from "../src/images.js";
+import { imageInfo, extensionFor, readReference, referenceSearchDirs, nameScore, decodeReference } from "../src/images.js";
 import { TINY_PNG } from "./helpers.js";
 
 function png(w, h) {
@@ -83,5 +83,47 @@ test("readReference loads supported files and rejects others", async () => {
   assert.equal(ref.base64, TINY_PNG);
 
   await assert.rejects(readReference(path.join(dir, "notes.txt")), /Unsupported/);
-  await assert.rejects(readReference(path.join(dir, "missing.png")), /Can't read/);
+  await assert.rejects(readReference(path.join(dir, "missing.png")), (e) => e.code === "REFERENCE_NOT_FOUND");
+});
+
+test("a missing reference is found by name in the usual folders, or close matches are listed", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "pab-home-"));
+  const oneDrivePab = path.join(home, "OneDrive", "Pictures", "pab");
+  await fs.mkdir(oneDrivePab, { recursive: true });
+  await fs.mkdir(path.join(home, "Downloads"));
+  await fs.writeFile(path.join(oneDrivePab, "portrait.png"), Buffer.from(TINY_PNG, "base64"));
+  await fs.writeFile(path.join(home, "Downloads", "My Portrait (1).jpg"), Buffer.from(TINY_PNG, "base64"));
+  const dirs = await referenceSearchDirs({ home, env: {} });
+  assert.ok(dirs.includes(oneDrivePab), "OneDrive\\Pictures\\pab is searched");
+
+  // the case from 2026-12-01: Claude guessed Pictures\pab, the file was in OneDrive\Pictures\pab
+  const ref = await readReference(path.join(home, "Pictures", "pab", "portrait.png"), { searchDirs: dirs });
+  assert.equal(ref.foundAt, path.join(oneDrivePab, "portrait.png"));
+  assert.equal(ref.base64, TINY_PNG);
+
+  await assert.rejects(readReference(path.join(home, "Pictures", "my_portrait.png"), { searchDirs: dirs }), (e) => {
+    assert.equal(e.code, "REFERENCE_NOT_FOUND");
+    assert.match(e.message, /Similar files found/);
+    assert.ok(e.message.includes(path.join(home, "Downloads", "My Portrait (1).jpg")));
+    assert.match(e.message, /attached to the Claude chat/);
+    return true;
+  });
+});
+
+test("nameScore ranks exact, normalised and similar names", () => {
+  assert.equal(nameScore("a.png", "A.PNG"), 0);
+  assert.equal(nameScore("my-photo.png", "My Photo.jpg"), 1);
+  assert.equal(nameScore("photo.png", "photo (2).png"), 2);
+  assert.equal(nameScore("sunset.png", "sunsat.png"), 3);
+  assert.equal(nameScore("cat.png", "invoice.png"), null);
+});
+
+test("decodeReference accepts base64 and data URLs and sniffs the real format", () => {
+  const a = decodeReference({ data: TINY_PNG }, 0);
+  assert.deepEqual([a.mimeType, a.name, a.width], ["image/png", "reference-1.png", 1]);
+  const b = decodeReference({ data: `data:image/jpeg;base64,${TINY_PNG}`, name: "../../x.png" }, 1);
+  assert.equal(b.mimeType, "image/png", "bytes win over the declared type");
+  assert.equal(b.name, "x.png", "no path components");
+  assert.throws(() => decodeReference({ data: "not base64!" }), /not valid base64/);
+  assert.throws(() => decodeReference({ data: Buffer.from("hello world, not an image").toString("base64") }), /not a PNG/);
 });

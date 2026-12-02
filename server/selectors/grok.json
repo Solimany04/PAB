@@ -37,6 +37,9 @@
     "[role=\"progressbar\"]",
     "[class*=\"animate-pulse\"]"
   ],
+  "inputArea": [
+    "form"
+  ],
   "uploadPreview": [
     "[data-testid*=\"attachment\" i]",
     "button[aria-label*=\"Remove\" i]",
@@ -44,6 +47,9 @@
   ],
   "fileInput": [
     "input[type=\"file\"]"
+  ],
+  "removeAttachment": [
+    "button[aria-label*=\"Remove\" i]"
   ],
   "signedOut": [
     "a[href*=\"sign-in\"]",

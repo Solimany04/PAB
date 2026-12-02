@@ -8,6 +8,9 @@ import { silentLogger } from "./logger.js";
 const PEER_HEADER = "x-pab-peer";
 const HEARTBEAT_MS = 20_000;
 const STALE_MS = 65_000;
+/** How long a cancelled request waits for the extension to confirm it stopped. */
+const CANCEL_GRACE_MS = 10_000;
+const RECENT_JOBS = 8;
 
 export class BridgeError extends Error {
   constructor(code, message) {
@@ -16,6 +19,7 @@ export class BridgeError extends Error {
   }
 }
 
+const cancelledError = () => new BridgeError("CANCELLED", "Cancelled.");
 const parse = (raw) => { try { return JSON.parse(raw.toString()); } catch { return null; } };
 const isOpen = (ws) => ws?.readyState === WebSocket.OPEN;
 
@@ -52,6 +56,10 @@ export class Bridge extends EventEmitter {
     /** One FIFO queue per provider: each provider has a single browser tab, but different providers can run in parallel. */
     this.queues = new Map();
     this.queued = 0;
+    /** generate jobs seen by this hub: queued and running ones, then the most recent finished ones */
+    this.jobs = new Map();
+    this.recentJobs = [];
+    this.jobSeq = 0;
     this.closed = false;
     this.heartbeat = null;
     this.warnedPortBusy = false;
@@ -70,14 +78,16 @@ export class Bridge extends EventEmitter {
    * Sends an action to the extension (directly as hub, or through the hub as a peer).
    * @param {string} action
    * @param {object} params
-   * @param {{timeout?: number, onProgress?: (stage: string) => void}} opts
+   * @param {{timeout?: number, onProgress?: (stage: string) => void, signal?: AbortSignal}} opts
+   *   signal: aborting it cancels the request: a queued job is dropped, a running one is stopped in the browser.
    */
-  call(action, params = {}, { timeout = 300_000, onProgress } = {}) {
+  call(action, params = {}, { timeout = 300_000, onProgress, signal } = {}) {
     if (this.closed) return Promise.reject(new BridgeError("CLOSED", "PAB is shutting down."));
-    if (this.role === "hub") return this.#dispatch(action, params, { timeout, onProgress });
+    if (signal?.aborted) return Promise.reject(cancelledError());
+    if (this.role === "hub") return this.#dispatch(action, params, { timeout, onProgress, signal });
     if (this.role === "peer" && isOpen(this.hubLink)) {
       // allow the hub to report its own timeout first
-      return this.#request(this.hubLink, { action, params, timeout }, timeout + 15_000, onProgress);
+      return this.#request(this.hubLink, { action, params, timeout }, timeout + 15_000, onProgress, signal);
     }
     return Promise.reject(new BridgeError("NOT_READY", "PAB is (re)starting. Try again in a few seconds."));
   }
@@ -210,41 +220,91 @@ export class Bridge extends EventEmitter {
   #acceptPeer(ws) {
     this.peers.add(ws);
     this.log.debug("peer instance connected");
+    /** peer request id -> AbortController, so the peer can cancel what it asked for */
+    const inflight = new Map();
     ws.on("message", (raw) => {
       const msg = parse(raw);
+      if (msg?.type === "cancel") return inflight.get(msg.id)?.abort();
       if (msg?.type !== "request") return;
       const send = (o) => isOpen(ws) && ws.send(JSON.stringify({ id: msg.id, ...o }));
+      const ctrl = new AbortController();
+      inflight.set(msg.id, ctrl);
       this.#dispatch(msg.action, msg.params, {
         timeout: msg.timeout,
         onProgress: (stage) => send({ type: "progress", stage }),
+        signal: ctrl.signal,
       }).then(
         (result) => send({ type: "response", ok: true, result }),
         (e) => send({ type: "response", ok: false, error: e.message, code: e.code })
-      );
+      ).finally(() => inflight.delete(msg.id));
     });
-    ws.on("close", () => this.peers.delete(ws));
+    ws.on("close", () => {
+      this.peers.delete(ws);
+      // a peer that goes away (its Claude window closed) no longer wants its jobs
+      for (const ctrl of inflight.values()) ctrl.abort();
+    });
   }
 
   // ---------------- hub-side dispatch ----------------
 
-  #dispatch(action, params, { timeout = 300_000, onProgress } = {}) {
+  #dispatch(action, params, { timeout = 300_000, onProgress, signal } = {}) {
     if (action === "status") return this.#status();
-    const run = () => this.#toExtension(action, params, timeout, onProgress);
-    if (action !== "generate") return run();
+    if (action !== "generate") return this.#toExtension(action, params, timeout, onProgress, signal);
+
     // one tab per provider: jobs for the same provider run one at a time
     const key = params?.provider || "default";
+    const job = this.#newJob(key);
+    const progress = (stage) => { job.stage = stage; onProgress?.(stage); };
     const q = this.queues.get(key) || { tail: Promise.resolve(), size: 0 };
-    if (q.size > 0) onProgress?.(`Queued behind ${q.size} job(s)`);
+    if (q.size > 0) progress(`Queued behind ${q.size} job(s)`);
     q.size++;
     this.queued++;
-    const job = q.tail.then(run, run).finally(() => {
+
+    let dropQueued = null;
+    const cancelledWhileQueued = new Promise((_, reject) => {
+      dropQueued = () => reject(cancelledError());
+    });
+    const onAbort = () => { if (job.state === "queued") dropQueued(); };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const run = () => {
+      if (signal?.aborted) throw cancelledError();
+      job.state = "running";
+      job.startedAt = Date.now();
+      return this.#toExtension(action, params, timeout, progress, signal);
+    };
+    const ran = q.tail.then(run, run);
+    q.tail = ran.catch(() => {}).finally(() => {
       q.size--;
       this.queued--;
       if (q.size === 0 && this.queues.get(key) === q) this.queues.delete(key);
     });
-    q.tail = job.catch(() => {});
     this.queues.set(key, q);
+
+    return Promise.race([ran, cancelledWhileQueued]).then(
+      (result) => { this.#endJob(job, "done"); return result; },
+      (e) => { this.#endJob(job, e?.code === "CANCELLED" ? "cancelled" : "failed", e?.message); throw e; }
+    ).finally(() => signal?.removeEventListener("abort", onAbort));
+  }
+
+  #newJob(provider) {
+    const job = { id: ++this.jobSeq, provider, state: "queued", stage: "Queued", queuedAt: Date.now(), startedAt: null, endedAt: null, error: null };
+    this.jobs.set(job.id, job);
     return job;
+  }
+
+  #endJob(job, state, error = null) {
+    if (job.endedAt) return;
+    Object.assign(job, { state, endedAt: Date.now(), error });
+    this.jobs.delete(job.id);
+    this.recentJobs.unshift(job);
+    this.recentJobs.length = Math.min(this.recentJobs.length, RECENT_JOBS);
+  }
+
+  /** Snapshot of the job list for bridge_status (copies, oldest active job first). */
+  jobSnapshot() {
+    const copy = (j) => ({ ...j });
+    return { active: [...this.jobs.values()].map(copy), recent: this.recentJobs.map(copy) };
   }
 
   async #status() {
@@ -255,6 +315,7 @@ export class Bridge extends EventEmitter {
       protocol: PROTOCOL_VERSION,
       peers: this.peers.size,
       jobsInQueue: this.queued,
+      jobs: this.jobSnapshot(),
     };
     if (!base.extensionConnected) return base;
     try {
@@ -264,25 +325,44 @@ export class Bridge extends EventEmitter {
     }
   }
 
-  #toExtension(action, params, timeout, onProgress) {
+  #toExtension(action, params, timeout, onProgress, signal) {
     if (!isOpen(this.ext)) {
       return Promise.reject(new BridgeError(
         "EXT_NOT_CONNECTED",
         "The PAB browser extension is not connected. Open Chrome or Edge and check that the extension is enabled."
       ));
     }
-    return this.#request(this.ext, { action, params }, timeout, onProgress);
+    return this.#request(this.ext, { action, params }, timeout, onProgress, signal);
   }
 
-  #request(ws, body, timeout, onProgress) {
+  /**
+   * Sends a request frame and waits for its response. When `signal` aborts, a `cancel` frame
+   * tells the other side to stop; its answer (normally a CANCELLED error) settles the request,
+   * or CANCELLED is reported after a short grace period if it doesn't answer.
+   */
+  #request(ws, body, timeout, onProgress, signal) {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new BridgeError("TIMEOUT", `Timed out after ${Math.round(timeout / 1000)}s waiting for the browser.`));
       }, timeout);
-      this.pending.set(id, { resolve, reject, timer, onProgress });
+      const onAbort = () => {
+        const p = this.pending.get(id);
+        if (!p) return;
+        if (isOpen(ws)) ws.send(JSON.stringify({ type: "cancel", id }));
+        clearTimeout(p.timer);
+        p.timer = setTimeout(() => this.#settle({ id, ok: false, code: "CANCELLED", error: "Cancelled." }), CANCEL_GRACE_MS);
+      };
+      const cleanup = () => signal?.removeEventListener("abort", onAbort);
+      this.pending.set(id, {
+        resolve: (v) => { cleanup(); resolve(v); },
+        reject: (e) => { cleanup(); reject(e); },
+        timer,
+        onProgress,
+      });
       ws.send(JSON.stringify({ type: "request", id, ...body, timeout: body.timeout ?? timeout }));
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 

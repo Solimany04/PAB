@@ -160,3 +160,72 @@ test("jobs for different providers run in parallel, same provider in order", asy
   assert.deepEqual(stages, ["Queued behind 1 job(s)"]);
   assert.equal(hub.queued, 0);
 });
+
+test("cancelling a running job tells the extension to stop and reports CANCELLED", async (t) => {
+  const port = await freePort();
+  const hub = new Bridge({ port });
+  t.after(() => hub.close());
+  await hub.start();
+  let stopped = false;
+  const ext = await fakeExtension(port, {
+    generate: (_p, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => { stopped = true; reject(Object.assign(new Error("Cancelled."), { code: "CANCELLED" })); });
+    }),
+  });
+  t.after(() => ext.close());
+
+  const ctrl = new AbortController();
+  const job = hub.call("generate", { provider: "gemini" }, { signal: ctrl.signal });
+  await sleep(100);
+  assert.equal(hub.jobSnapshot().active[0].state, "running");
+  ctrl.abort();
+  await assert.rejects(job, (e) => e.code === "CANCELLED");
+  assert.equal(stopped, true);
+  const status = await hub.call("status");
+  assert.equal(status.jobs.active.length, 0);
+  assert.equal(status.jobs.recent[0].state, "cancelled");
+});
+
+test("a queued job that is cancelled never reaches the extension", async (t) => {
+  const port = await freePort();
+  const hub = new Bridge({ port });
+  t.after(() => hub.close());
+  await hub.start();
+  const seen = [];
+  let release;
+  const ext = await fakeExtension(port, {
+    generate: async (p) => { seen.push(p.text); if (p.text === "first") await new Promise((r) => (release = r)); return { ok: p.text }; },
+  });
+  t.after(() => ext.close());
+
+  const first = hub.call("generate", { provider: "gemini", text: "first" });
+  const ctrl = new AbortController();
+  const second = hub.call("generate", { provider: "gemini", text: "second" }, { signal: ctrl.signal });
+  await sleep(100);
+  assert.deepEqual(hub.jobSnapshot().active.map((j) => j.state), ["running", "queued"]);
+  ctrl.abort();
+  await assert.rejects(second, (e) => e.code === "CANCELLED");
+  release();
+  assert.deepEqual(await first, { ok: "first" });
+  const third = await hub.call("generate", { provider: "gemini", text: "third" });
+  assert.deepEqual(third, { ok: "third" });
+  assert.deepEqual(seen, ["first", "third"]);
+});
+
+test("a peer can cancel its job through the hub", async (t) => {
+  const port = await freePort();
+  const hub = new Bridge({ port });
+  const peer = new Bridge({ port });
+  t.after(() => Promise.all([hub.close(), peer.close()]));
+  await hub.start();
+  await peer.start();
+  const ext = await fakeExtension(port, {
+    generate: (_p, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(Object.assign(new Error("Cancelled."), { code: "CANCELLED" })))),
+  });
+  t.after(() => ext.close());
+  const ctrl = new AbortController();
+  const job = peer.call("generate", { provider: "gemini" }, { signal: ctrl.signal });
+  await sleep(150);
+  ctrl.abort();
+  await assert.rejects(job, (e) => e.code === "CANCELLED");
+});
