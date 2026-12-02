@@ -92,7 +92,7 @@ class DeviceLinkTests(TransactionTestCase):
         self.assertEqual((await comm.receive_json_from())["code"], "BAD_FRAME")
         await self.hello(comm)
         await comm.send_json_to({"type": "job.done", "job": 1})
-        self.assertEqual((await comm.receive_json_from())["code"], "UNSUPPORTED")
+        self.assertEqual((await comm.receive_json_from())["code"], "UNKNOWN_JOB")
         await comm.send_json_to({"type": "nope"})
         self.assertEqual((await comm.receive_json_from())["code"], "BAD_FRAME")
         await comm.disconnect()

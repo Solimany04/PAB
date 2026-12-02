@@ -42,8 +42,8 @@ python manage.py test        # needs the PostgreSQL above; creates and drops tes
 | `pab_web/` | Settings (all from env vars), URLs, ASGI routing |
 | `accounts/` | Custom `User` (unique email, display name), register/login/logout/me/password, one-time WebSocket tickets |
 | `devices/` | `Device` (hashed device token), `ProviderStatus`, device token auth, the `/ws/device/` link and `/ws/events/` consumers |
-| `generations/` | `Generation` (a job, `web` or `local`) and `GeneratedImage` (file on disk, size, capture method) |
-| `prompts/` | `Prompt` library entries |
+| `generations/` | `Generation` (a job, `web` or `local`) and `GeneratedImage` (file on disk, size, capture method); history API, device uploads, signed image URLs, job dispatch to the PC (`dispatch.py`) |
+| `prompts/` | `Prompt` library and its API |
 
 ### Settings
 
@@ -57,10 +57,12 @@ python manage.py test        # needs the PostgreSQL above; creates and drops tes
 | `PAB_WEB_CORS_ORIGINS` | none | For example `http://localhost:3000` for the Next.js dev server |
 | `PAB_WEB_CSRF_ORIGINS` | none | For the admin behind a tunnel, for example `https://pab.example.com` |
 | `PAB_WEB_MEDIA_ROOT` | `web/backend/media` | Where uploaded images are kept |
+| `PAB_WEB_PUBLIC_URL` | none | Public origin, for example `https://pab.example.com`; image URLs are built on it |
 
 ### Security notes
 
 - User API: DRF token in `Authorization: Token`. Device link: `Authorization: Device <token>`; only a SHA-256 hash of a device token is stored. The two kinds of token are not interchangeable.
 - Browsers open `/ws/events/` with a one-time ticket that expires in 60 s, so the API token never appears in a URL.
 - Every object is scoped to its owner; another user's object answers 404.
+- Images are served only through signed URLs; their type and size come from the file's bytes, never from the client.
 - Login and registration are rate limited.

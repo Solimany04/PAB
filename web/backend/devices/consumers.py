@@ -9,6 +9,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from generations import dispatch
+
 from . import link
 from .models import Device, ProviderStatus
 from .providers import Provider
@@ -17,7 +19,6 @@ log = logging.getLogger(__name__)
 
 PROVIDER_IDS = set(Provider.values)
 STATES = set(ProviderStatus.State.values)
-# Frames the device may send that later work (job dispatch) will handle.
 JOB_FRAMES = {"job.accepted", "job.progress", "job.done", "job.failed"}
 
 
@@ -86,7 +87,7 @@ class DeviceConsumer(AsyncJsonWebsocketConsumer):
             elif kind == "pong":
                 await self._touch()
             elif kind in JOB_FRAMES:
-                await self._error("UNSUPPORTED", f"'{kind}' is not handled by this server yet.")
+                await self._on_job_frame(kind, content)
             else:
                 raise FrameError(f"Unknown frame type '{kind}'.")
         except FrameError as exc:
@@ -103,6 +104,10 @@ class DeviceConsumer(AsyncJsonWebsocketConsumer):
     async def link_close(self, message):
         await self.close(code=message["code"])
 
+    async def job_frame(self, message):
+        """job.submit / job.cancel from a REST view (generations.dispatch), forwarded to the PC."""
+        await self.send_json(message["frame"])
+
     # Frames
 
     async def _on_hello(self, content):
@@ -111,6 +116,24 @@ class DeviceConsumer(AsyncJsonWebsocketConsumer):
         await self._save_hello(version, statuses)
         self.greeted = True
         await self.send_json({"type": "welcome", "device": self.device.pk, "protocol": link.PROTOCOL})
+        # Open web jobs: new ones start now; ones sent before a reconnect are asked about again.
+        for frame in await database_sync_to_async(dispatch.frames_after_welcome)(self.device.pk):
+            await self.send_json(frame)
+
+    async def _on_job_frame(self, kind, content):
+        job = content.get("job")
+        try:
+            if kind == "job.accepted":
+                await database_sync_to_async(dispatch.on_accepted)(self.device.pk, job)
+            elif kind == "job.done":
+                await database_sync_to_async(dispatch.on_done)(self.device.pk, job, content.get("reply_text"))
+            elif kind == "job.failed":
+                await database_sync_to_async(dispatch.on_failed)(
+                    self.device.pk, job, content.get("code"), content.get("message")
+                )
+            # job.progress: the stage is shown on the PC; the dashboard only tracks status for now.
+        except dispatch.UnknownJob:
+            await self._error("UNKNOWN_JOB", f"Job {job!r} is not a dashboard job of this device.")
 
     async def _error(self, code, message):
         await self.send_json({"type": "error", "code": code, "message": message})
