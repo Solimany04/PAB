@@ -1,0 +1,140 @@
+# PAB Dashboard: API and device link contract (v1)
+
+The PAB Dashboard is an optional hosted web layer in `web/`. It adds user accounts, a history and gallery of generated images, sending a prompt from the web to your own PAB, device and provider status, and a prompt library.
+
+Image generation still happens only on the user's own PC, with the user's own browser accounts. The dashboard never touches provider sites. **Local-only PAB keeps working unchanged**: the cloud link in the Node server is off unless a dashboard URL and device token are configured.
+
+```
+Browser (Next.js, web/frontend) --HTTPS REST + WSS events--> Django (web/backend) <--WSS device link-- PAB server (server/src/cloud-link) on the user's PC
+                                                                    |                                         |
+                                                               PostgreSQL                         extension -> provider tabs
+```
+
+This file is the contract between three pieces built in parallel: the Django backend, the Next.js frontend and the Node cloud-link module. Change it in the same PR as any code that changes the contract.
+
+Status markers: **(day 1)** is implemented in the first backend PR. **(planned)** is agreed here and implemented later.
+
+## Conventions
+
+- Base path `/api/v1/`. JSON bodies. Timestamps are ISO 8601 UTC. IDs are integers.
+- Errors use DRF's shape: `{"detail": "..."}` or `{"field": ["message", ...]}`. Status codes: 400 validation, 401 no or bad credentials, 403 not allowed, 404 not found or not yours.
+- Lists are paginated: `{"count", "next", "previous", "results": [...]}`, `?page=N`, 25 per page.
+- Every object a user sees is scoped to that user. Another user's object answers 404, never 403.
+- Provider IDs are the same as in the Node server: `gemini`, `chatgpt`, `copilot`, `grok`.
+
+## Authentication
+
+| Client | Credential | How it is sent |
+|---|---|---|
+| Web user (REST) | DRF token from `login`/`register` | `Authorization: Token <key>` |
+| Web user (WebSocket) | One-time ticket from `POST /auth/ws-ticket/`, valid 60 s | `wss://<host>/ws/events/?ticket=<ticket>` (browsers cannot set WebSocket headers) |
+| PAB device (REST and WebSocket) | Device token, shown once when the device is created | `Authorization: Device <token>` |
+
+Device tokens look like `pabd_<43 url-safe chars>`. Only a SHA-256 hash is stored, with the first 12 characters kept as `token_prefix` so the user can tell tokens apart. Rotating a token makes the old one stop working at once. Deleting or revoking a device closes its link.
+
+## REST endpoints
+
+### Accounts (day 1)
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /auth/register/` | `{username, email, password}` | 201 `{token, user}` |
+| `POST /auth/login/` | `{username, password}` (username or email) | 200 `{token, user}` |
+| `POST /auth/logout/` | | 204, token deleted |
+| `GET /auth/me/` | | `user` |
+| `PATCH /auth/me/` | `{email?, display_name?}` | `user` |
+| `POST /auth/password/` | `{current_password, new_password}` | 200 `{token}`; all old tokens are deleted |
+| `POST /auth/ws-ticket/` | | 201 `{ticket, expires_in: 60}` |
+
+`user` = `{id, username, email, display_name, date_joined}`.
+
+Login is throttled (10 per minute per client). Passwords go through Django's validators.
+
+### Devices (day 1)
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /devices/` | | list of `device` |
+| `POST /devices/` | `{name}` | 201 `{device, token}` (token shown once) |
+| `GET /devices/{id}/` | | `device` |
+| `PATCH /devices/{id}/` | `{name}` | `device` |
+| `DELETE /devices/{id}/` | | 204 |
+| `POST /devices/{id}/rotate-token/` | | `{device, token}` |
+
+`device` = `{id, name, token_prefix, created_at, last_seen_at, online, client_version, providers: [provider_status]}`.
+
+`provider_status` = `{provider, state, detail, updated_at}` with `state` one of `ready`, `signed_out`, `no_tab`, `busy`, `error`, `unknown`.
+
+### Generations (planned, models exist on day 1)
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /generations/` | filters `?provider=&status=&device=&source=&search=` | paginated `generation`, newest first |
+| `POST /generations/` | `{device, provider, prompt, aspect_ratio?, prompt_template?}` | 201 `generation` with `status: queued` |
+| `GET /generations/{id}/` | | `generation` |
+| `POST /generations/{id}/cancel/` | | `generation` |
+| `DELETE /generations/{id}/` | | 204, image files deleted too |
+
+`generation` = `{id, device, provider, prompt, aspect_ratio, source, status, error_code, error_message, reply_text, created_at, started_at, finished_at, images: [image]}`.
+
+- `source`: `web` (sent from the dashboard) or `local` (run from Claude on the PC and reported by the device).
+- `status`: `queued` -> `sent` -> `running` -> `succeeded` | `failed` | `cancelled`. A web job whose device is offline stays `queued` until the device connects, and fails with `DEVICE_OFFLINE` after 10 minutes.
+- `error_code`: the Node server's codes (see [PROTOCOL.md](PROTOCOL.md)) plus `DEVICE_OFFLINE`.
+
+`image` = `{id, url, width, height, mime_type, size_bytes, method, created_at}`. `url` is a signed, expiring URL that works in a plain `<img src>`. `method` is the capture method the server reports: `download`, `original`, `url-upgrade` or `displayed`.
+
+### Prompt library (planned, model exists on day 1)
+
+`GET/POST /prompts/`, `GET/PATCH/DELETE /prompts/{id}/`. `prompt` = `{id, title, text, provider, tags: [string], created_at, updated_at}`; `provider` may be empty (any provider).
+
+### Device-side REST (planned, device token)
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /device/generations/` | `{provider, prompt, aspect_ratio?, status, error_code?, error_message?, reply_text?}` | 201 `{id}`: reports a `local` job |
+| `POST /device/generations/{id}/images/` | multipart: `file`, `method` | 201 `image` |
+
+Images go over HTTP multipart, never as base64 inside WebSocket frames. Maximum 25 MB per image; types `image/png`, `image/jpeg`, `image/webp`, `image/gif`.
+
+## Device link: `wss://<host>/ws/device/` (day 1: auth and hello; planned: jobs)
+
+The PAB hub on the user's PC dials out to the dashboard, so no port is opened on the PC. Only the **hub** instance holds the link (peers never connect), so one PC is one connection. JSON text frames, each with `type`.
+
+The handshake is refused (close code 4401) without a valid `Authorization: Device <token>`. A second connection with the same token replaces the first (close code 4409 for the old one).
+
+### Device -> server
+
+```jsonc
+{ "type": "hello", "version": "2.3.0", "protocol": 1, "providers": [{ "provider": "gemini", "state": "ready", "detail": "" }] }
+{ "type": "status", "providers": [{ "provider": "chatgpt", "state": "signed_out", "detail": "Sign in to ChatGPT" }] }
+{ "type": "pong" }
+{ "type": "job.accepted", "job": 42 }
+{ "type": "job.progress", "job": 42, "stage": "Gemini is generating" }
+{ "type": "job.done", "job": 42, "reply_text": "" }     // after its images were uploaded over REST
+{ "type": "job.failed", "job": 42, "code": "TIMEOUT", "message": "..." }
+```
+
+### Server -> device
+
+```jsonc
+{ "type": "welcome", "device": 7, "protocol": 1 }       // answer to hello
+{ "type": "ping" }                                       // every 25 s; no traffic for 70 s means the link is dead
+{ "type": "job.submit", "job": 42, "provider": "gemini", "prompt": "...", "aspect_ratio": "4:5" }
+{ "type": "job.cancel", "job": 42 }
+{ "type": "error", "code": "BAD_FRAME", "message": "..." }
+```
+
+The device runs a `job.submit` through the same per-provider queue as MCP jobs, uploads each image to `POST /device/generations/{job}/images/`, then sends `job.done`. Reconnect with backoff 1 s, 2 s, 4 s ... up to 60 s, with jitter. Close code 4401 (bad token) or 4403 (device revoked) means stop retrying until the token is changed.
+
+## Browser events: `wss://<host>/ws/events/?ticket=<ticket>` (planned)
+
+Server -> browser only:
+
+```jsonc
+{ "type": "device.updated", "device": { ...device } }
+{ "type": "generation.updated", "generation": { ...generation } }
+```
+
+## Node cloud-link settings (planned)
+
+New section `cloud` in `server/src/settings.js`: `cloud.enabled` (default `false`), `cloud.url` (for example `https://pab.example.com`), `cloud.deviceToken`, `cloud.uploadLocalJobs` (default `true`). Env: `PAB_CLOUD_URL`, `PAB_CLOUD_TOKEN`. With `enabled` false or no token, nothing changes from 2.2.0.
