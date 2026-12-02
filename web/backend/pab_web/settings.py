@@ -188,3 +188,10 @@ LOGGING = {
     # 4xx answers are normal API traffic, not warnings.
     "loggers": {"django.request": {"level": "ERROR"}},
 }
+
+# Public origin of the API (https://pab.example.com behind the tunnel). Image URLs are built
+# on it; without it they use the request's host, or stay relative in pushed events.
+PAB_WEB_PUBLIC_URL = env("PAB_WEB_PUBLIC_URL")
+PAB_IMAGE_URL_TTL = 6 * 3600  # signed image URLs live 6 to 12 hours
+PAB_MAX_IMAGES_PER_GENERATION = 16
+PAB_JOB_OFFLINE_TIMEOUT = 10 * 60  # a web job whose device stays offline this long fails with DEVICE_OFFLINE

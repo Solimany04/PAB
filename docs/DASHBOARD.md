@@ -12,7 +12,7 @@ Browser (Next.js, web/frontend) --HTTPS REST + WSS events--> Django (web/backend
 
 This file is the contract between three pieces built in parallel: the Django backend, the Next.js frontend and the Node cloud-link module. Change it in the same PR as any code that changes the contract.
 
-Status markers: **(day 1)** is implemented in the first backend PR. **(planned)** is agreed here and implemented later.
+Status markers: **(day 1)** shipped in PR #16, **(day 2)** in the second backend PR. **(planned)** is agreed here and implemented later.
 
 ## Conventions
 
@@ -65,38 +65,40 @@ Login is throttled (10 per minute per client). Passwords go through Django's val
 
 `provider_status` = `{provider, state, detail, updated_at}` with `state` one of `ready`, `signed_out`, `no_tab`, `busy`, `error`, `unknown`.
 
-### Generations (planned, models exist on day 1)
+### Generations (day 2)
 
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /generations/` | filters `?provider=&status=&device=&source=&search=` | paginated `generation`, newest first |
-| `POST /generations/` | `{device, provider, prompt, aspect_ratio?, prompt_template?}` | 201 `generation` with `status: queued` |
+| `POST /generations/` | `{device, provider, prompt, aspect_ratio?, prompt_template?}` | 201 `generation`: `sent` if the device is online, else `queued` |
 | `GET /generations/{id}/` | | `generation` |
-| `POST /generations/{id}/cancel/` | | `generation` |
-| `DELETE /generations/{id}/` | | 204, image files deleted too |
+| `POST /generations/{id}/cancel/` | | `generation`; 409 if it already ended |
+| `DELETE /generations/{id}/` | | 204, image files deleted too; an open job is cancelled on the PC first |
 
 `generation` = `{id, device, provider, prompt, aspect_ratio, source, status, error_code, error_message, reply_text, created_at, started_at, finished_at, images: [image]}`.
 
 - `source`: `web` (sent from the dashboard) or `local` (run from Claude on the PC and reported by the device).
-- `status`: `queued` -> `sent` -> `running` -> `succeeded` | `failed` | `cancelled`. A web job whose device is offline stays `queued` until the device connects, and fails with `DEVICE_OFFLINE` after 10 minutes.
+- `prompt`: 1 to 8000 characters. `aspect_ratio`: empty or one of `1:1 4:5 3:4 2:3 9:16 5:4 4:3 3:2 16:9 21:9`. `device` and `prompt_template` must be the user's own (else 400 "does not exist").
+- `status`: `queued` -> `sent` -> `running` -> `succeeded` | `failed` | `cancelled`. Once final, a job never changes again (late or repeated device frames are ignored). A web job whose device is offline stays `queued` until the device says hello. An open web job fails with `DEVICE_OFFLINE` when it is over 10 minutes old and its device has been offline for over 10 minutes (or was deleted); this is checked whenever the user reads generations, so no scheduler is needed.
+- `job.done` with no uploaded image ends the job `failed` with `NO_IMAGE`.
 - `error_code`: the Node server's codes (see [PROTOCOL.md](PROTOCOL.md)), plus from the device `BAD_PROVIDER`, `BAD_REQUEST` (empty or too-long prompt), `NO_IMAGE` (the site answered without an image) and `UPLOAD_FAILED`, plus `DEVICE_OFFLINE` from the server.
 
-`image` = `{id, url, width, height, mime_type, size_bytes, method, created_at}`. `url` is a signed, expiring URL that works in a plain `<img src>`. `method` is the capture method the server reports: `download`, `original`, `url-upgrade` or `displayed`.
+`image` = `{id, url, width, height, mime_type, size_bytes, method, created_at}`. `url` is a signed URL (`/api/v1/images/{id}/file/?e=&s=`) that works in a plain `<img src>` without credentials and stays the same for 6 to 12 hours, so browsers can cache it. It is absolute, built on `PAB_WEB_PUBLIC_URL` when set, else on the request's host. In pushed events (no request) without `PAB_WEB_PUBLIC_URL` it is a path: resolve it against the API origin. `method` is the capture method the server reports: `download`, `original`, `url-upgrade` or `displayed`, or empty when the PC sent something else.
 
-### Prompt library (planned, model exists on day 1)
+### Prompt library (day 2)
 
-`GET/POST /prompts/`, `GET/PATCH/DELETE /prompts/{id}/`. `prompt` = `{id, title, text, provider, tags: [string], created_at, updated_at}`; `provider` may be empty (any provider).
+`GET/POST /prompts/`, `GET/PATCH/DELETE /prompts/{id}/`. `prompt` = `{id, title, text, provider, tags: [string], created_at, updated_at}`; `provider` may be empty (any provider). The list is paginated, most recently updated first, with filters `?search=` (title or text), `?tag=` and `?provider=`. Title and text cannot be blank; text at most 8000 characters; at most 20 tags of 40 characters, trimmed and de-duplicated ignoring case.
 
-### Device-side REST (planned, device token)
+### Device-side REST (day 2, device token)
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `POST /device/generations/` | `{provider, prompt, aspect_ratio?, status, error_code?, error_message?, reply_text?}` | 201 `{id}`: reports a `local` job |
-| `POST /device/generations/{id}/images/` | multipart: `file`, `method` | 201 `image` |
+| `POST /device/generations/` | `{provider, prompt, aspect_ratio?, status, error_code?, error_message?, reply_text?}` | 201 `{id}`: reports a `local` job; `status` must be final |
+| `POST /device/generations/{id}/images/` | multipart: `file`, `method` | 201 `image`; 404 if the job is not this device's; 409 if it was cancelled or already has 16 images; 413 over 25 MB |
 
-Images go over HTTP multipart, never as base64 inside WebSocket frames. Maximum 25 MB per image; types `image/png`, `image/jpeg`, `image/webp`, `image/gif`.
+Images go over HTTP multipart, never as base64 inside WebSocket frames. Maximum 25 MB per image; types `image/png`, `image/jpeg`, `image/webp`, `image/gif`. The type, width and height come from the file's own bytes (the client's file name and content type are ignored), and a SHA-256 is kept.
 
-## Device link: `wss://<host>/ws/device/` (day 1: auth, hello, status, heartbeats; planned: jobs)
+## Device link: `wss://<host>/ws/device/` (day 1: auth, hello, status, heartbeats; day 2: jobs)
 
 The PAB hub on the user's PC dials out to the dashboard, so no port is opened on the PC. Only the **hub** instance holds the link (peers never connect), so one PC is one connection. JSON text frames, each with `type`.
 
@@ -130,7 +132,7 @@ The first frame must be `hello`; anything else first gets an `error` frame. Prov
 { "type": "ping" }                                       // every 25 s; no traffic for 70 s means the link is dead
 { "type": "job.submit", "job": 42, "provider": "gemini", "prompt": "...", "aspect_ratio": "4:5" }
 { "type": "job.cancel", "job": 42 }
-{ "type": "error", "code": "BAD_FRAME" | "UNSUPPORTED", "message": "..." }  // UNSUPPORTED: job frames before job dispatch ships
+{ "type": "error", "code": "BAD_FRAME" | "UNKNOWN_JOB", "message": "..." }  // UNKNOWN_JOB: a job frame for a job that is not a web job of this device
 ```
 
 The device runs a `job.submit` through the same per-provider queue as MCP jobs, uploads each image to `POST /device/generations/{job}/images/` (3 tries on 5xx or 429), then sends `job.done`. Reconnect with backoff 1 s, 2 s, 4 s ... up to 60 s, with jitter. Close code 4401 (bad token) or 4403 (device revoked), or an HTTP 401/403 answer to the upgrade, means stop retrying until the token is changed.
@@ -140,7 +142,7 @@ Delivery rules, so the server can resend safely:
 - A `job.submit` for a job the device already has is answered again with `job.accepted`, or with the same final frame if it has finished. The server may resend `job.submit` for every `sent` job after each `welcome`.
 - Final frames (`job.done`, `job.failed`) that could not be sent are queued on the device and sent after the next `welcome`. The server treats a repeated final frame for a finished job as a no-op.
 
-## Browser events: `wss://<host>/ws/events/?ticket=<ticket>` (day 1: `device.updated`; planned: `generation.updated`)
+## Browser events: `wss://<host>/ws/events/?ticket=<ticket>` (day 1: `device.updated`; day 2: `generation.updated`)
 
 Server -> browser only. A bad, used or expired ticket closes with 4401. Get a new ticket for every reconnect.
 
@@ -148,6 +150,8 @@ Server -> browser only. A bad, used or expired ticket closes with 4401. Get a ne
 { "type": "device.updated", "device": { ...device } }
 { "type": "generation.updated", "generation": { ...generation } }
 ```
+
+`generation.updated` is sent on every status change and every uploaded image. `job.progress` stages are not forwarded (the dashboard tracks status only).
 
 ## Node cloud-link settings (PR #17)
 
