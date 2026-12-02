@@ -58,6 +58,10 @@ The file holds only overrides. A minimal example:
 | `server.maxInlineBytes` | `PAB_MAX_INLINE_BYTES`, `GEMINI_MAX_INLINE_BYTES` | `3500000` | no |
 | `server.extensionId` | `PAB_EXTENSION_ID`, `GEMINI_EXTENSION_ID` | unset | yes |
 | `server.logLevel` | `LOG_LEVEL` | `info` | yes |
+| `cloud.enabled` | `PAB_CLOUD_ENABLED` | `false` | no |
+| `cloud.url` | `PAB_CLOUD_URL` | unset | no |
+| `cloud.deviceToken` | `PAB_CLOUD_TOKEN` | unset | no |
+| `cloud.uploadLocalJobs` | `PAB_CLOUD_UPLOAD_LOCAL` | `true` | no |
 | `providers.<id>.fullSize` | `PAB_<ID>_FULL_SIZE`, `PAB_FULL_SIZE` (Gemini also `GEMINI_FULL_SIZE`) | `download` | no |
 | `providers.<id>.selectorsFile` | `PAB_<ID>_SELECTORS_FILE` (Gemini also `GEMINI_SELECTORS_FILE`) | `server/selectors/<id>.json` | no |
 

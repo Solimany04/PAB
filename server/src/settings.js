@@ -36,6 +36,7 @@ export const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, os.homedir());
  * @property {boolean} [nullable]    an empty value means "unset" (the default is null)
  * @property {boolean} [restart]     takes effect only after the MCP client restarts the server
  * @property {boolean} [advanced]
+ * @property {boolean} [secret]      hidden in the settings page and in logs
  */
 
 /** @typedef {{id: string, label: string, description?: string, fields: Field[]}} Section */
@@ -73,6 +74,31 @@ const SERVER = {
     {
       key: "logLevel", type: "enum", label: "Log level", default: "info", options: LOG_LEVELS, restart: true,
       env: ["LOG_LEVEL"], advanced: true, help: "Server log verbosity (written to stderr).",
+    },
+  ],
+};
+
+/** @type {Section} Optional link to a PAB Dashboard (docs/DASHBOARD.md). Off unless enabled with a URL and device token. */
+const CLOUD = {
+  id: "cloud",
+  label: "Dashboard link",
+  description: "Optional. Connects this PC to your PAB Dashboard so you can send prompts from the web and keep a history. Images are still made here, in your own browser.",
+  fields: [
+    {
+      key: "enabled", type: "boolean", label: "Connect to the dashboard", default: false,
+      env: ["PAB_CLOUD_ENABLED"], help: "Off: PAB works only locally, exactly as before.",
+    },
+    {
+      key: "url", type: "string", label: "Dashboard URL", default: null, nullable: true,
+      env: ["PAB_CLOUD_URL"], help: "For example https://pab.example.com",
+    },
+    {
+      key: "deviceToken", type: "string", label: "Device token", default: null, nullable: true, secret: true,
+      env: ["PAB_CLOUD_TOKEN"], help: "Shown once when you add this PC as a device in the dashboard (starts with pabd_).",
+    },
+    {
+      key: "uploadLocalJobs", type: "boolean", label: "Add local jobs to the dashboard history", default: true,
+      env: ["PAB_CLOUD_UPLOAD_LOCAL"], help: "Also upload images you make from Claude on this PC.",
     },
   ],
 };
@@ -119,7 +145,7 @@ export function registerProvider(section) {
 
 /** The full schema, as the settings page renders it. */
 export function schema() {
-  return { version: CONFIG_FILE_VERSION, server: SERVER, providers: [...PROVIDERS] };
+  return { version: CONFIG_FILE_VERSION, server: SERVER, cloud: CLOUD, providers: [...PROVIDERS] };
 }
 
 /** Path of the optional config file. */
@@ -180,20 +206,20 @@ export function readConfigFile(file) {
   }
 }
 
-const sections = () => [{ path: ["server"], section: SERVER }, ...PROVIDERS.map((p) => ({ path: ["providers", p.id], section: p }))];
+const sections = () => [{ path: ["server"], section: SERVER }, { path: ["cloud"], section: CLOUD }, ...PROVIDERS.map((p) => ({ path: ["providers", p.id], section: p }))];
 const dig = (obj, keys) => keys.reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), obj);
 
 /**
  * Resolves every setting from defaults, the config file and the environment.
  * Invalid values are reported in `warnings` and fall back to the next layer.
- * @returns {{values: {server: object, providers: Record<string, object>}, sources: Record<string, string>, warnings: string[]}}
+ * @returns {{values: {server: object, cloud: object, providers: Record<string, object>}, sources: Record<string, string>, warnings: string[]}}
  */
 export function resolveSettings({ env = process.env, fileData = {} } = {}) {
-  const values = { server: {}, providers: {} };
+  const values = { server: {}, cloud: {}, providers: {} };
   const sources = {};
   const warnings = [];
   for (const { path: p, section } of sections()) {
-    const target = p[0] === "server" ? values.server : (values.providers[p[1]] = {});
+    const target = p[0] === "providers" ? (values.providers[p[1]] = {}) : values[p[0]];
     const fromFile = dig(fileData, p) || {};
     for (const field of section.fields) {
       const id = `${p.join(".")}.${field.key}`;
@@ -221,7 +247,7 @@ export function resolveSettings({ env = process.env, fileData = {} } = {}) {
  * contents. Unknown keys (for example sections of providers this version doesn't know) are kept.
  * A value equal to its default is removed, so the file only ever holds real overrides.
  * @param {object} existing  current file contents
- * @param {{server?: object, providers?: Record<string, object>}} update  values keyed like the schema; null resets to default
+ * @param {{server?: object, cloud?: object, providers?: Record<string, object>}} update  values keyed like the schema; null resets to default
  */
 export function applyUpdate(existing, update) {
   const next = structuredClone(existing && typeof existing === "object" ? existing : {});
@@ -246,6 +272,7 @@ export function applyUpdate(existing, update) {
   for (const id of Object.keys(next.providers || {})) if (isEmpty(next.providers[id])) delete next.providers[id];
   if (isEmpty(next.providers)) delete next.providers;
   if (isEmpty(next.server)) delete next.server;
+  if (isEmpty(next.cloud)) delete next.cloud;
   next.version = CONFIG_FILE_VERSION;
   return { data: next, errors };
 }

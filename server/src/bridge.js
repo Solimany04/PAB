@@ -29,6 +29,9 @@ const isOpen = (ws) => ws?.readyState === WebSocket.OPEN;
  * MCP clients may start this server more than once. The first instance to bind the port
  * becomes the "hub" (the extension connects to it); later instances become "peers" that
  * relay their requests through the hub. If the hub exits, a peer takes the port over.
+ *
+ * Events (hub only): "role" (hub|peer), "extension" (hello info, or null on disconnect),
+ * "job-state" (a generate job was queued, started or ended), "generated" ({job, meta, result, error}).
  */
 export class Bridge extends EventEmitter {
   /**
@@ -63,6 +66,8 @@ export class Bridge extends EventEmitter {
     this.closed = false;
     this.heartbeat = null;
     this.warnedPortBusy = false;
+    /** optional hook that adds fields to the hub's status answer (the dashboard link state) */
+    this.statusExtras = null;
   }
 
   /** Resolves once this instance is either the hub or a connected peer. */
@@ -212,6 +217,7 @@ export class Bridge extends EventEmitter {
       if (this.ext !== ws) return;
       this.ext = null;
       this.extInfo = null;
+      this.emit("extension", null);
       this.#rejectAll(new BridgeError("EXT_DISCONNECTED", "The browser extension disconnected during the request."));
       this.log.info("extension disconnected");
     });
@@ -253,7 +259,10 @@ export class Bridge extends EventEmitter {
 
     // one tab per provider: jobs for the same provider run one at a time
     const key = params?.provider || "default";
+    // `meta` (original prompt, source) is for the hub's own listeners, not for the extension
+    const { meta = {}, ...forExtension } = params || {};
     const job = this.#newJob(key);
+    this.emit("job-state", job);
     const progress = (stage) => { job.stage = stage; onProgress?.(stage); };
     const q = this.queues.get(key) || { tail: Promise.resolve(), size: 0 };
     if (q.size > 0) progress(`Queued behind ${q.size} job(s)`);
@@ -271,7 +280,8 @@ export class Bridge extends EventEmitter {
       if (signal?.aborted) throw cancelledError();
       job.state = "running";
       job.startedAt = Date.now();
-      return this.#toExtension(action, params, timeout, progress, signal);
+      this.emit("job-state", job);
+      return this.#toExtension(action, forExtension, timeout, progress, signal);
     };
     const ran = q.tail.then(run, run);
     q.tail = ran.catch(() => {}).finally(() => {
@@ -282,8 +292,12 @@ export class Bridge extends EventEmitter {
     this.queues.set(key, q);
 
     return Promise.race([ran, cancelledWhileQueued]).then(
-      (result) => { this.#endJob(job, "done"); return result; },
-      (e) => { this.#endJob(job, e?.code === "CANCELLED" ? "cancelled" : "failed", e?.message); throw e; }
+      (result) => { this.#endJob(job, "done"); this.emit("generated", { job, meta, result, error: null }); return result; },
+      (e) => {
+        this.#endJob(job, e?.code === "CANCELLED" ? "cancelled" : "failed", e?.message);
+        this.emit("generated", { job, meta, result: null, error: e });
+        throw e;
+      }
     ).finally(() => signal?.removeEventListener("abort", onAbort));
   }
 
@@ -299,6 +313,7 @@ export class Bridge extends EventEmitter {
     this.jobs.delete(job.id);
     this.recentJobs.unshift(job);
     this.recentJobs.length = Math.min(this.recentJobs.length, RECENT_JOBS);
+    this.emit("job-state", job);
   }
 
   /** Snapshot of the job list for bridge_status (copies, oldest active job first). */
@@ -316,6 +331,7 @@ export class Bridge extends EventEmitter {
       peers: this.peers.size,
       jobsInQueue: this.queued,
       jobs: this.jobSnapshot(),
+      ...(this.statusExtras ? this.statusExtras() : {}),
     };
     if (!base.extensionConnected) return base;
     try {

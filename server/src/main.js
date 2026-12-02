@@ -5,6 +5,7 @@ import { createLogger } from "./logger.js";
 import { Bridge } from "./bridge.js";
 import { registerTools } from "./tools.js";
 import { createSettingsHandler, newToken } from "./settings-site.js";
+import { CloudLink } from "./cloud-link.js";
 
 const log = createLogger(loadConfig().logLevel);
 // settings that need no restart are re-read from the optional config file on each request
@@ -31,6 +32,9 @@ bridge = new Bridge({
   log,
   web: { handler: settingsHandler, url: () => `http://127.0.0.1:${config.port}/#token=${settingsToken}` },
 });
+// optional PAB Dashboard link: off unless enabled in settings; only the hub instance connects
+const cloud = new CloudLink({ bridge, getConfig: store.get, log, version: SERVER_VERSION });
+bridge.statusExtras = () => cloud.state();
 const server = new McpServer({ name: "pab", version: SERVER_VERSION });
 registerTools(server, { bridge, getConfig: store.get, log });
 
@@ -39,6 +43,7 @@ async function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
   log.info(`shutting down (${reason})`);
+  cloud.stop();
   // release the port quickly so another instance can take over
   await Promise.race([bridge.close(), new Promise((r) => setTimeout(r, 1500))]);
   process.exit(0);
@@ -52,5 +57,6 @@ process.on("uncaughtException", (e) => log.error("uncaught:", e.stack || e.messa
 process.on("unhandledRejection", (e) => log.error("unhandled rejection:", e?.stack || e));
 
 await bridge.start();
+cloud.start();
 await server.connect(new StdioServerTransport());
 log.info(`MCP server v${SERVER_VERSION} ready (role: ${bridge.role})`);
