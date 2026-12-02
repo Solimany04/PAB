@@ -160,3 +160,13 @@ test("a cancel frame reaches the page and the job ends as CANCELLED", { timeout:
   await assert.rejects(job, (e) => e.code === "CANCELLED");
   assert.equal((await worker.handle("status", {})).jobs.length, 0);
 });
+
+test("cancels a blob download from a sandboxed frame (Gemini's SafeDownloader), not another site's", async () => {
+  const { worker, downloads, calls } = loadWorker();
+  const capture = worker.captureNextDownload(worker.PAB_PROVIDERS.gemini, 5000);
+  downloads.onDeterminingFilename.fire({ id: 4, url: "blob:https://example.com/x", referrer: "https://example.com/" }, () => {});
+  assert.deepEqual([...calls.cancel], [], "another site's blob download is left alone");
+  downloads.onDeterminingFilename.fire({ id: 9, url: "blob:null/5f1c", mime: "image/png", referrer: "" }, () => {});
+  assert.deepEqual([...calls.cancel], [9]);
+  assert.equal((await capture).url, "blob:null/5f1c");
+});

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.1 - 2026-12-02
+
+Fixes from the first end-to-end PAB Dashboard test on Edge (2026-12-02). Both bugs also affected local jobs from Claude.
+
+### Fixed
+- Gemini full-size capture: the browser's Save As dialog (or downloads panel) opened during a job, and the result was the 1376x768 displayed copy instead of the full-size image. Gemini's "Download full size image" does not click an `<a download>` in the page: it fetches the full-size file into a Blob and hands it to Google's SafeDownloader, which posts the Blob to a hidden sandboxed iframe (another origin, out of the page hook's reach) that starts the download there, or uses `showSaveFilePicker`. `page-hook.js` now takes the Blob from that `MessagePort` message (answering the site as the iframe would) and answers `showSaveFilePicker` with a file handle whose writes go to PAB, so no download or dialog starts. Safety nets: the page hook keeps the largest image the page fetches while armed, and the service worker also cancels `blob:null/` downloads (sandboxed frames) with no other referrer during a capture.
+
+### Tests
+- 4 new tests: three simulated Gemini save paths in Chromium (sandboxed SafeDownloader frame, `showSaveFilePicker`, unknown path with the fetched-image fallback), each checking a 2048 px result and no browser download; one service worker test for `blob:null/` downloads. They fail on 2.3.0 with `method: displayed`. `PAB_CHROMIUM` points the browser tests at an installed Chromium.
+
 ## 2.3.0 - 2026-12-02
 
 ### Added
