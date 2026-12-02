@@ -352,9 +352,16 @@ function stopCapture(result = { error: "capture stopped" }) {
   activeCapture?.finish(result);
 }
 
-/** Whether a download item belongs to the provider's tab (by URL, or by the page that started it). */
-const isProviderDownload = (provider, item) =>
-  provider.downloadUrl.test(item.finalUrl || item.url || "") || provider.match.test(item.referrer || "");
+/**
+ * Whether a download item belongs to the provider's tab: by URL, by the page that started it, or
+ * a blob: URL from an opaque origin (a sandboxed iframe, like Google's SafeDownloader on Gemini)
+ * with no other page named as its source. Only checked while PAB is capturing that provider's download.
+ */
+const isProviderDownload = (provider, item) => {
+  const url = item.finalUrl || item.url || "";
+  if (provider.downloadUrl.test(url) || provider.match.test(item.referrer || "")) return true;
+  return url.startsWith("blob:null/") && !item.referrer;
+};
 
 async function discardDownload(id) {
   await chrome.downloads.cancel(id).catch(() => {});

@@ -96,10 +96,15 @@ const SITES = {
 async function openSite(browser, site) {
   const page = await browser.newPage();
   await page.route("**/*", (route) => route.fulfill({ status: 200, contentType: "text/html", body: `<!doctype html><html><body>${site.html}</body></html>` }));
+  // extra responses, e.g. a full-size image on the provider's CDN: { "https://cdn/**": { contentType, body } }
+  for (const [pattern, res] of Object.entries(site.routes || {})) {
+    await page.route(pattern, (route) => route.fulfill({ status: 200, headers: { "access-control-allow-origin": new URL(site.url).origin, "access-control-allow-credentials": "true" }, ...res }));
+  }
   await page.goto(site.url);
   page.downloads = 0;
   page.on("download", () => page.downloads++);
-  await page.evaluate(({ script, pageHookSrc, providersSrc, contentSrc }) => {
+  await page.evaluate(({ before, script, pageHookSrc, providersSrc, contentSrc }) => {
+    if (before) new Function(before)(); // browser features the site uses, set up before the hook loads
     new Function(pageHookSrc)(); // MAIN-world hook, loaded by the manifest at document_start
     const canvas = document.createElement("canvas");
     canvas.height = 384;
@@ -130,7 +135,12 @@ async function openSite(browser, site) {
       runtime: {
         sendMessage: async (m) => {
           if (m.type === "progress") window.__progress.push(m.stage);
-          if (m.type === "captureDownload") return { error: "no download in the simulated site" };
+          // what the service worker's download fallback answers (window.__captureDownload lets a site change it)
+          if (m.type === "captureDownload") {
+            if (!window.__captureDownload) return { error: "no download in the simulated site" };
+            await new Promise((r) => setTimeout(r, 1500)); // after the site has fetched and saved the file
+            return window.__captureDownload;
+          }
           return {};
         },
         onMessage: { addListener: (fn) => { listener = fn; } },
@@ -139,11 +149,12 @@ async function openSite(browser, site) {
     new Function(providersSrc)();
     new Function(contentSrc)();
     window.__send = (msg) => new Promise((resolve) => listener(msg, {}, resolve));
-  }, { script: site.script, pageHookSrc, providersSrc, contentSrc });
+  }, { before: site.before || "", script: site.script, pageHookSrc, providersSrc, contentSrc });
   return page;
 }
 
-const browser = chromium ? await chromium.launch().catch(() => null) : null;
+// PAB_CHROMIUM: use an installed Chromium when Playwright's own build is missing
+const browser = chromium ? await chromium.launch({ executablePath: process.env.PAB_CHROMIUM || undefined }).catch(() => null) : null;
 const skip = browser ? false : "Playwright Chromium is not installed";
 after(() => browser?.close());
 
@@ -313,4 +324,109 @@ test("resume waits for the reply in the reloaded chat without sending again", { 
   } finally {
     await page.close();
   }
+});
+
+// How the real Gemini saves "Download full size image" (seen in its code on 2026-12-02): fetch the
+// full-size file into a Blob, then hand it to Google's SafeDownloader, which either opens
+// showSaveFilePicker or posts the Blob to a hidden sandboxed iframe that clicks an <a download>.
+// Neither goes through an <a download> in the page, so PAB 2.3.0 missed both: the browser showed
+// its Save As dialog (or downloads panel) and the job fell back to the displayed copy.
+
+/** A PNG header for a 2048x1536 image (PAB sizes images from their header). */
+function pngHeader(width, height) {
+  const ihdr = Buffer.alloc(25);
+  ihdr.writeUInt32BE(13, 0);
+  ihdr.write("IHDR", 4, "latin1");
+  ihdr.writeUInt32BE(width, 8);
+  ihdr.writeUInt32BE(height, 12);
+  ihdr.set([8, 6, 0, 0, 0], 16);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.alloc(64)]);
+}
+
+const FULL_URL = "https://lh3.googleusercontent.com/gg-dl/full-size-image=d";
+
+/** Gemini page whose download button saves with `save(blob, name)`, defined by each test. */
+const geminiSaving = (save, before = "") => ({
+  url: "https://gemini.google.com/app",
+  before,
+  routes: { "https://lh3.googleusercontent.com/**": { contentType: "image/png", body: pngHeader(2048, 1536) } },
+  html: SITES.gemini.html,
+  script: `
+    const save = ${save};
+    document.querySelector(".send-button").onclick = () => {
+      const r = document.createElement("model-response"); r.innerHTML = "Gemini said <p>Here you go</p>"; chat.append(r);
+      setTimeout(() => {
+        r.insertAdjacentHTML("beforeend", '<generated-image><img src="' + IMG + '"><button data-test-id="download-generated-image-button">Download full size image</button></generated-image>');
+        r.querySelector("generated-image button").onclick = async () => {
+          const res = await fetch("${FULL_URL}", { credentials: "include" });
+          window.__saved = await save(await res.blob(), "Gemini_Generated_Image.png");
+        };
+      }, 300);
+    };`,
+});
+
+async function generateFullSize(site) {
+  const page = await openSite(browser, site);
+  try {
+    const res = await page.evaluate(() => window.__send({ type: "generate", jobId: "d1", text: "a lighthouse", images: [], fullSize: "download", timeout: 60_000 }));
+    assert.equal(res.ok, true, res.error);
+    const [img] = res.result.images;
+    assert.equal(img.method, "download");
+    assert.equal(imageInfo(Buffer.from(img.base64, "base64")).width, 2048, "full-size image, not the displayed copy");
+    assert.equal(page.downloads, 0, "no browser download (and so no Save As dialog or downloads panel)");
+    return { page, saved: await page.evaluate(() => window.__saved) };
+  } catch (e) {
+    await page.close();
+    throw e;
+  }
+}
+
+test("gemini: takes the Blob that SafeDownloader posts to its sandboxed iframe", { skip, timeout: 60_000 }, async () => {
+  // the iframe would click an <a download> in its own (opaque) origin, out of the page hook's reach
+  const { page, saved } = await generateFullSize(geminiSaving(`async (blob, filename) => {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts allow-downloads");
+    frame.srcdoc = "<script>window.onmessage = (e) => { const port = e.ports[0]; port.onmessage = (m) => { const f = new Function(...m.data.paramNames, m.data.code); f(...m.data.values); m.ports[0].postMessage({ result: 'frame' }); }; }<\/script>";
+    document.body.append(frame);
+    await new Promise((r) => frame.onload = r);
+    const channel = new MessageChannel();
+    frame.contentWindow.postMessage("init", "*", [channel.port2]);
+    const reply = new MessageChannel();
+    const answered = new Promise((r) => reply.port1.onmessage = (m) => r(m.data.result));
+    channel.port1.postMessage({
+      code: 'var url=URL.createObjectURL(blob);var a=document.createElement("a");a.href=url;a.download=filename;document.body.appendChild(a);a.click();',
+      paramNames: ["blob", "filename"], values: [blob, filename],
+    }, [reply.port2]);
+    return answered;
+  }`));
+  try {
+    assert.equal(saved, null, "the site got the normal 'done' answer from PAB, not from the frame");
+  } finally {
+    await page.close();
+  }
+});
+
+test("gemini: takes the file written through showSaveFilePicker without opening the dialog", { skip, timeout: 60_000 }, async () => {
+  const { page, saved } = await generateFullSize(geminiSaving(`async (blob, suggestedName) => {
+    const handle = await window.showSaveFilePicker({ suggestedName });
+    const w = await handle.createWritable();
+    await w.write(blob);
+    await w.close();
+    return "written";
+  }`, `window.showSaveFilePicker = async () => { window.__dialogOpened = true; throw new DOMException("user aborted", "AbortError"); };`));
+  try {
+    assert.equal(saved, "written");
+    assert.equal(await page.evaluate(() => window.__dialogOpened), undefined, "the system Save As dialog was not opened");
+  } finally {
+    await page.close();
+  }
+});
+
+test("gemini: falls back to the full-size image the page fetched when the save can't be taken over", { skip, timeout: 60_000 }, async () => {
+  // a save path neither layer knows: the service worker reports an unreadable blob from another origin
+  const site = geminiSaving(`async () => "nothing"`);
+  site.script += `
+    window.__captureDownload = { url: "blob:null/1234", mime: "image/png" };`;
+  const { page } = await generateFullSize(site);
+  await page.close();
 });

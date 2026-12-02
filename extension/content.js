@@ -319,9 +319,27 @@
       fromBrowser.then((v) => v || fromPage),
     ]);
     chrome.runtime.sendMessage({ type: "stopCapture" }).catch(() => {});
-    if (!r?.url) return null;
-    if (r.url.startsWith("blob:") || r.url.startsWith("data:")) return inlineImage(r.url, "download");
-    try { return await inlineImage(r.url, "download"); } catch { return { url: r.url, method: "download" }; }
+    window.postMessage({ __pab: "disarm" }, location.origin);
+    if (r?.url) {
+      try { return await inlineImage(r.url, "download"); } catch {}
+      // an https URL the service worker can still fetch; blob:/data: from another frame can't be read
+      if (/^https?:/.test(r.url)) return { url: r.url, method: "download" };
+    }
+    // the site saved the file in a way neither layer could read: use the full-size image the page
+    // fetched for that save, if any (page-hook.js keeps it)
+    const fetched = await pageFetched();
+    return fetched ? inlineImage(fetched, "download").catch(() => null) : null;
+  }
+
+  /** Asks the page hook for the image it saw the page fetch while armed (a blob: URL), or "". */
+  function pageFetched() {
+    return new Promise((resolve) => {
+      const done = (v) => { clearTimeout(timer); window.removeEventListener("message", onMessage); resolve(v); };
+      const onMessage = (e) => { if (e.source === window && e.data?.__pab === "fetched") done(e.data.href || ""); };
+      const timer = setTimeout(() => done(""), 2000);
+      window.addEventListener("message", onMessage);
+      window.postMessage({ __pab: "takeFetched" }, location.origin);
+    });
   }
 
   /** The displayed image is the original file: read it from the page (same origin, with cookies). */
