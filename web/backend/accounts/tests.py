@@ -33,6 +33,7 @@ class RegisterTests(APITestCase):
     def test_weak_password_is_rejected(self):
         res = self.client.post(self.url, {"username": "alice", "email": "a@example.com", "password": "12345678"})
         self.assertEqual(res.status_code, 400)
+        self.assertIn("password", res.data)  # under the field, so the form shows it there
         self.assertFalse(User.objects.exists())
 
     def test_email_is_required(self):
