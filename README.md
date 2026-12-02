@@ -170,7 +170,7 @@ Turn it on in the settings page (**Dashboard link**: enable it, paste the dashbo
 - Only the hub instance connects (one PC is one connection). It dials out to `wss://<host>/ws/device/` with `Authorization: Device <token>`, so no port is opened on the PC. The URL must be `https://` (plain `http://` only for localhost).
 - Jobs sent from the dashboard run through the same per-provider queue as Claude's jobs, are saved to the output folder, and their images are uploaded over HTTPS. Cancelling on the web stops the job in the browser.
 - With **Add local jobs to the dashboard history** on, jobs you run from Claude are added to the history too.
-- The link reconnects with backoff (1 s up to 60 s, with jitter). A rejected or revoked token stops retrying until you paste a new one. `bridge_status` shows the link state.
+- The link reconnects with backoff (1 s up to 60 s, with jitter). A rejected or revoked token, or another PC connecting with the same token, stops retrying until you paste a new one. `bridge_status` shows the link state.
 - With the link off (the default), nothing connects anywhere and PAB behaves exactly as before.
 
 ## Tools

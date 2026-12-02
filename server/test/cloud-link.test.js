@@ -247,6 +247,29 @@ test("stops retrying after close code 4401 until the token changes", async (t) =
   await dash.frame("hello");
 });
 
+test("close code 4409 (replaced by another connection) stops without a reconnect loop", async (t) => {
+  const { link, dash } = await setup(t);
+  link.start();
+  await dash.frame("hello");
+  await sleep(30);
+  dash.drop(4409);
+  await sleep(250);
+  assert.equal(dash.connections.length, 1);
+  assert.equal(link.state().cloud.state, "stopped");
+  assert.match(link.state().cloud.detail, /same device token/);
+});
+
+test("tolerates error frames (UNSUPPORTED) from a dashboard without job dispatch", async (t) => {
+  const { link, dash } = await setup(t);
+  link.start();
+  await dash.frame("hello");
+  await sleep(30);
+  dash.send({ type: "error", code: "UNSUPPORTED", message: "job frames are not supported yet" });
+  dash.send({ type: "ping" });
+  await dash.frame("pong");
+  assert.equal(link.state().cloud.state, "connected");
+});
+
 test("an HTTP 403 answer to the upgrade counts as a revoked device", async (t) => {
   const { link, dash } = await setup(t, { dash: { httpReject: 403 } });
   link.start();

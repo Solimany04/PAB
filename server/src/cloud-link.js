@@ -241,20 +241,18 @@ export class CloudLink {
     this.device = null;
     this.#stopTimers();
     if (!this.started || this.phase === "off") return;
-    if (code === CLOSE.BAD_TOKEN || code === CLOSE.REVOKED) {
+    if (code === CLOSE.BAD_TOKEN || code === CLOSE.REVOKED || code === CLOSE.REPLACED) {
       this.phase = "stopped";
-      this.detail = code === CLOSE.BAD_TOKEN
-        ? "The dashboard rejected the device token. Paste a new token in PAB's settings."
-        : "This device was removed or revoked in the dashboard. Add it again and paste the new token.";
+      this.detail = {
+        [CLOSE.BAD_TOKEN]: "The dashboard rejected the device token. Paste a new token in PAB's settings.",
+        [CLOSE.REVOKED]: "This device was removed or revoked in the dashboard. Add it again and paste the new token.",
+        // reconnecting would kick the other connection off in turn, so both would loop
+        [CLOSE.REPLACED]: "Another PAB connected with the same device token and now holds the link. Give each PC its own device token.",
+      }[code];
       this.log.warn(`dashboard link stopped: ${this.detail}`);
-      return; // `target` stays set, so sync() waits for a different token
+      return; // `target` stays set, so sync() waits for a different URL or token
     }
-    let delay = backoffDelay(this.attempt++, { baseMs: this.opts.backoffBaseMs, maxMs: this.opts.backoffMaxMs });
-    if (code === CLOSE.REPLACED) {
-      // another connection with the same token took over (normally a second PC sharing the token)
-      delay = this.opts.backoffMaxMs;
-      this.log.warn("dashboard link replaced by another connection with the same device token");
-    }
+    const delay = backoffDelay(this.attempt++, { baseMs: this.opts.backoffBaseMs, maxMs: this.opts.backoffMaxMs });
     this.phase = "waiting";
     this.detail = `${this.connError || `Disconnected (${code}${reason ? ` ${reason}` : ""})`}; retrying in ${Math.round(delay / 1000)}s`;
     this.connError = null;
