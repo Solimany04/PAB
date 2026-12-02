@@ -3,8 +3,8 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * Calls `fn` every `ms` while `active` and the tab is visible. Stands in for
- * the planned /ws/events/ stream until the backend ships it.
+ * Calls `fn` every `ms` while `active` and the tab is visible. A fallback for
+ * the /ws/events/ stream, and the only update source in demo mode.
  */
 export function usePoll(fn: () => void, ms: number, active: boolean) {
   const saved = useRef(fn);

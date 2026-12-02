@@ -9,6 +9,7 @@ import type {
   GenerationFilters,
   NewGeneration,
   Paginated,
+  PromptFilters,
   PromptInput,
   PromptTemplate,
   User,
@@ -43,7 +44,8 @@ export interface GenerationsApi {
 }
 
 export interface PromptsApi {
-  list(): Promise<PromptTemplate[]>;
+  /** Every page, most recently updated first. */
+  list(filters?: PromptFilters): Promise<PromptTemplate[]>;
   create(input: PromptInput): Promise<PromptTemplate>;
   update(id: number, input: Partial<PromptInput>): Promise<PromptTemplate>;
   remove(id: number): Promise<void>;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { durationBetween, formatBytes, parseTags, timeAgo } from '@/lib/format';
 import { safeNext } from '@/lib/auth';
-import { backoff, eventsUrl } from '@/lib/events';
+import { backoff, eventsUrl, normalizeEvent } from '@/lib/events';
 
 describe('format helpers', () => {
   it('formats relative times', () => {
@@ -46,5 +46,13 @@ describe('events', () => {
     expect(backoff(3, () => 0.5)).toBe(8000);
     expect(backoff(10, () => 0.5)).toBe(60000);
     expect(backoff(0, () => 0)).toBe(750);
+  });
+
+  it('makes image paths in pushed generations absolute', () => {
+    const event = normalizeEvent(
+      { type: 'generation.updated', generation: { id: 1, images: [{ id: 2, url: '/api/v1/images/2/file/?s=x' }] } as never },
+      'http://localhost:8000/api/v1',
+    );
+    expect(event.type === 'generation.updated' && event.generation.images[0].url).toBe('http://localhost:8000/api/v1/images/2/file/?s=x');
   });
 });

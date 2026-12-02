@@ -15,12 +15,10 @@ const NAV = [
 ];
 
 export function MockBanner() {
-  if (api.mode === 'none') return null;
+  if (api.mode !== 'all') return null;
   return (
     <div className="mock-banner" role="note">
-      {api.mode === 'all'
-        ? 'Demo mode: everything runs on sample data in this browser.'
-        : 'History and prompts use sample data until the backend ships them.'}
+      Demo mode: everything runs on sample data in this browser.
     </div>
   );
 }

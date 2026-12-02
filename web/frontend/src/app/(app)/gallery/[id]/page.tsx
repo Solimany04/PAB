@@ -4,8 +4,9 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Dialog, Loading, ProviderBadge, StatusBadge } from '@/components/ui';
-import { TERMINAL_STATUSES, api, messageOf, type Device, type Generation } from '@/lib/api';
+import { ApiError, TERMINAL_STATUSES, api, messageOf, type Device, type Generation } from '@/lib/api';
 import { METHOD_LABELS, durationBetween, formatBytes, formatDateTime, providerLabel } from '@/lib/format';
+import { useDashboardEvents } from '@/lib/events';
 import { usePoll } from '@/lib/usePoll';
 
 function fileName(g: Generation, index: number, mime: string) {
@@ -35,12 +36,25 @@ export default function GenerationPage() {
     void load();
   }, [load]);
   useEffect(() => {
-    if (!g) return;
+    if (!g || g.device === null) {
+      setDevice(null);
+      return;
+    }
     api.devices.get(g.device).then(setDevice, () => setDevice(null));
   }, [g?.device]);
 
   const pending = g ? !TERMINAL_STATUSES.has(g.status) : false;
-  usePoll(load, 2000, pending);
+  // Pushed updates first; polling is the fallback (and the only source in demo mode).
+  useDashboardEvents(
+    useCallback(
+      (event) => {
+        if (event.type === 'generation.updated' && event.generation.id === Number(id)) setG(event.generation);
+        if (event.type === 'device.updated' && event.device.id === g?.device) setDevice(event.device);
+      },
+      [id, g?.device],
+    ),
+  );
+  usePoll(load, api.mode === 'all' ? 2000 : 10000, pending);
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
@@ -69,7 +83,21 @@ export default function GenerationPage() {
             Use this prompt
           </Link>
           {pending ? (
-            <Button variant="secondary" busy={busy} onClick={() => act(async () => setG(await api.generations.cancel(g.id)))}>
+            <Button
+              variant="secondary"
+              busy={busy}
+              onClick={() =>
+                act(async () => {
+                  try {
+                    setG(await api.generations.cancel(g.id));
+                  } catch (err) {
+                    // 409: it ended meanwhile. Show its final state instead of an error.
+                    if (err instanceof ApiError && err.status === 409) await load();
+                    else throw err;
+                  }
+                })
+              }
+            >
               Cancel job
             </Button>
           ) : null}
@@ -118,6 +146,7 @@ export default function GenerationPage() {
                   {g.status === 'queued' && device && !device.online ? (
                     <p>{device.name} is offline. The job starts when it connects, or fails after 10 minutes.</p>
                   ) : null}
+                  {g.device === null ? <p>The device for this job was removed.</p> : null}
                 </>
               )}
             </div>
@@ -143,7 +172,7 @@ export default function GenerationPage() {
           ) : null}
           <dl className="facts small">
             <dt>Device</dt>
-            <dd>{device?.name ?? `#${g.device}`}</dd>
+            <dd>{g.device === null ? 'Removed device' : (device?.name ?? `#${g.device}`)}</dd>
             <dt>Source</dt>
             <dd>{g.source === 'web' ? 'Sent from the web' : 'Claude on the PC'}</dd>
             {g.aspect_ratio ? (
