@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Loading, ProviderBadge, StatusBadge } from '@/components/ui';
 import {
   GENERATION_STATUSES,
@@ -17,6 +17,7 @@ import {
   type Paginated,
 } from '@/lib/api';
 import { STATUS_LABELS, providerLabel, timeAgo } from '@/lib/format';
+import { useDashboardEvents } from '@/lib/events';
 import { usePoll } from '@/lib/usePoll';
 
 const FILTER_KEYS = ['search', 'provider', 'status', 'device', 'source'] as const;
@@ -88,8 +89,30 @@ function Gallery() {
   }, []);
   useEffect(() => setSearch(filters.search ?? ''), [filters.search]);
 
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
   const pending = data?.results.some((g) => !TERMINAL_STATUSES.has(g.status)) ?? false;
-  usePoll(load, 3000, pending);
+  // Pushed updates replace a shown job in place; a job not on this page (for example a
+  // new one from Claude on the PC) triggers a reload so filters and paging stay right.
+  useDashboardEvents(
+    useCallback(
+      (event) => {
+        if (event.type !== 'generation.updated') return;
+        const updated = event.generation;
+        const current = dataRef.current;
+        if (current?.results.some((g) => g.id === updated.id)) {
+          setData({ ...current, results: current.results.map((g) => (g.id === updated.id ? updated : g)) });
+        } else {
+          void load();
+        }
+      },
+      [load],
+    ),
+  );
+  usePoll(load, api.mode === 'all' ? 3000 : 15000, pending);
 
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params.toString());

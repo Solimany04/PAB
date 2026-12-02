@@ -6,7 +6,7 @@
 // Pages still poll as a fallback, so a missing stream only costs freshness.
 
 import { useEffect, useRef } from 'react';
-import { API_URL, api, type Device, type Generation } from './api';
+import { API_URL, api, resolveApiUrl, type Device, type Generation } from './api';
 
 export type DashboardEvent =
   | { type: 'device.updated'; device: Device }
@@ -19,6 +19,15 @@ export function eventsUrl(apiUrl: string, ticket: string): string {
   url.pathname = '/ws/events/';
   url.search = `?ticket=${encodeURIComponent(ticket)}`;
   return url.toString();
+}
+
+/** Makes image URLs in a pushed generation absolute (they can be paths in events). */
+export function normalizeEvent(event: DashboardEvent, base = API_URL): DashboardEvent {
+  if (event.type !== 'generation.updated' || !event.generation?.images) return event;
+  return {
+    ...event,
+    generation: { ...event.generation, images: event.generation.images.map((i) => ({ ...i, url: resolveApiUrl(i.url, base) })) },
+  };
 }
 
 /** Backoff for reconnects: 1 s, 2 s, 4 s ... up to 60 s, with jitter. */
@@ -61,7 +70,7 @@ export function useDashboardEvents(onEvent: (event: DashboardEvent) => void, ena
       socket.onmessage = (message) => {
         try {
           const event = JSON.parse(String(message.data)) as DashboardEvent;
-          if (event && typeof event.type === 'string') handler.current(event);
+          if (event && typeof event.type === 'string') handler.current(normalizeEvent(event));
         } catch {
           // ignore malformed frames
         }

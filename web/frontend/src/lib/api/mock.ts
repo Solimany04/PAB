@@ -1,6 +1,6 @@
 // In-browser mock of the PAB Dashboard API, shaped exactly like the contract.
-// Used for endpoints the backend has not shipped yet (generations, prompts),
-// or for everything with NEXT_PUBLIC_PAB_MOCK=all. State lives in a
+// Used for the demo mode (NEXT_PUBLIC_PAB_MOCK=all, npm run dev:mock), so the
+// dashboard runs with no backend. State lives in a
 // Storage-like object (localStorage in the browser) so it survives reloads.
 //
 // Jobs advance with time instead of timers: queued -> sent -> running ->
@@ -104,7 +104,7 @@ export function placeholderImage(prompt: string, provider: ProviderId, ratio: st
   return { url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width, height, size: svg.length };
 }
 
-export function createMockApi(options: MockOptions, realDevices?: DevicesApi): PabApi {
+export function createMockApi(options: MockOptions): PabApi {
   const storage = options.storage ?? memoryStorage();
   const now = options.now ?? Date.now;
   const latency = options.latency ?? 0;
@@ -139,7 +139,6 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
     return result === undefined ? result : (JSON.parse(JSON.stringify(result)) as T);
   }
 
-  /** Mock sessions only exist when auth is mocked too; otherwise the real token names the namespace. */
   const mockUser = (): MockUser => {
     const token = options.tokens.get();
     const id = token ? load().sessions[token] : undefined;
@@ -147,13 +146,7 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
     if (!user) throw new ApiError(401, 'Authentication credentials were not provided.');
     return user;
   };
-  const namespace = (): string => {
-    if (realDevices) {
-      if (!options.tokens.get()) throw new ApiError(401, 'Authentication credentials were not provided.');
-      return 'backend-user'; // real auth: mock data is per browser, which is fine for development
-    }
-    return `user-${mockUser().id}`;
-  };
+  const namespace = (): string => `user-${mockUser().id}`;
 
   // ---------------------------------------------------------------- auth
   const auth: AuthApi = {
@@ -291,6 +284,14 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
         ownDevice(id);
         const state = load();
         state.devices = state.devices.filter((d) => d.id !== id);
+        // History stays, without its device, as on the backend.
+        for (const g of state.generations) {
+          if (g.device !== id) continue;
+          g.device = null;
+          if (!TERMINAL_STATUSES.has(g.status)) {
+            Object.assign(g, { status: 'failed', error_code: 'DEVICE_OFFLINE', error_message: 'The device was removed.', finished_at: iso() });
+          }
+        }
       }),
     rotateToken: (id) =>
       call(() => {
@@ -300,7 +301,7 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
       }),
   };
 
-  const devices = realDevices ?? mockDevices;
+  const devices = mockDevices;
 
   // --------------------------------------------------------- generations
   /** Moves a job along the simulated timeline. Pure function of the clock. */
@@ -409,7 +410,7 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
         const search = filters.search?.trim().toLowerCase();
         const all = load()
           .generations.filter((g) => g.owner === ns)
-          .map((g) => (advance(g, online.get(g.device)), g))
+          .map((g) => (advance(g, g.device === null ? false : online.get(g.device)), g))
           .filter(
             (g) =>
               (!filters.provider || g.provider === filters.provider) &&
@@ -448,7 +449,8 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
           prompt: input.prompt.trim(),
           aspect_ratio: input.aspect_ratio ?? '',
           source: 'web',
-          status: 'queued',
+          // Like the backend: sent straight away to an online PC, else queued until it connects.
+          status: list.find((d) => d.id === Number(input.device))?.online ? 'sent' : 'queued',
           error_code: '',
           error_message: '',
           reply_text: '',
@@ -466,7 +468,7 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
       const online = await deviceOnline();
       return call(() => {
         const g = ownGeneration(id, ns);
-        advance(g, online.get(g.device));
+        advance(g, g.device === null ? false : online.get(g.device));
         return publicGeneration(g);
       });
     },
@@ -475,8 +477,8 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
       const online = await deviceOnline();
       return call(() => {
         const g = ownGeneration(id, ns);
-        advance(g, online.get(g.device));
-        if (TERMINAL_STATUSES.has(g.status)) throw new ApiError(400, `This job has already ${g.status}.`);
+        advance(g, g.device === null ? false : online.get(g.device));
+        if (TERMINAL_STATUSES.has(g.status)) throw new ApiError(409, 'This job has already ended.');
         g.status = 'cancelled';
         g.finished_at = iso();
         return publicGeneration(g);
@@ -505,14 +507,27 @@ export function createMockApi(options: MockOptions, realDevices?: DevicesApi): P
     if (input.provider && !PROVIDERS.includes(input.provider)) errors.provider = [`"${input.provider}" is not a valid choice.`];
     if (Object.keys(errors).length) throw new ApiError(400, 'Please check the form.', errors);
   };
-  const cleanTags = (tags: string[] | undefined) => [...new Set((tags ?? []).map((t) => t.trim()).filter(Boolean))];
+  /** Trimmed, de-duplicated ignoring case, like the backend. */
+  const cleanTags = (tags: string[] | undefined) => {
+    const seen = new Set<string>();
+    return (tags ?? [])
+      .map((t) => t.trim())
+      .filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+  };
 
   const prompts: PromptsApi = {
-    list: async () => {
+    list: async (filters = {}) => {
       const ns = namespace();
+      const search = filters.search?.trim().toLowerCase();
       return call(() =>
         load()
-          .prompts.filter((p) => p.owner === ns)
+          .prompts.filter(
+            (p) =>
+              p.owner === ns &&
+              (!search || p.title.toLowerCase().includes(search) || p.text.toLowerCase().includes(search)) &&
+              (!filters.tag || p.tags.some((t) => t.toLowerCase() === filters.tag!.toLowerCase())) &&
+              (!filters.provider || p.provider === filters.provider),
+          )
           .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id)
           .map((p) => strip(p, 'owner')),
       );

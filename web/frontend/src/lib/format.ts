@@ -56,6 +56,7 @@ export const METHOD_LABELS: Record<string, string> = {
   original: 'Full size (original file)',
   'url-upgrade': 'Full size (URL upgrade)',
   displayed: 'Displayed copy',
+  '': 'Capture method not reported',
 };
 
 /** "product, studio ,product" -> ["product", "studio"] */

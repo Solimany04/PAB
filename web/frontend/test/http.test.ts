@@ -83,6 +83,15 @@ describe('http client', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ provider: 'gemini', device: '3', search: 'cat dog', page: '2' });
   });
 
+  it('reads every page of the prompt library with its filters', async () => {
+    const t = setup([
+      { status: 200, body: { count: 2, next: 'http://x/api/v1/prompts/?page=2', previous: null, results: [{ id: 1 }] } },
+      { status: 200, body: { count: 2, next: null, previous: 'x', results: [{ id: 2 }] } },
+    ]);
+    expect(await t.api.prompts.list({ tag: 'product' })).toEqual([{ id: 1 }, { id: 2 }]);
+    expect(t.calls.map((c) => new URL(c.url).search)).toEqual(['?tag=product', '?tag=product&page=2']);
+  });
+
   it('turns DRF errors into ApiError and reports 401', async () => {
     const t = setup([
       { status: 400, body: { name: ['This field may not be blank.'] } },

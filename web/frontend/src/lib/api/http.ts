@@ -3,7 +3,7 @@
 
 import type { AuthApi, DevicesApi, GenerationsApi, PabApi, PromptsApi, TokenStore } from './client';
 import { errorFromBody } from './errors';
-import type { AuthResponse, Device, Generation, GenerationFilters, Paginated, PromptTemplate } from './types';
+import type { AuthResponse, Device, Generation, GenerationFilters, Paginated, PromptFilters, PromptTemplate } from './types';
 
 export interface HttpOptions {
   baseUrl: string;
@@ -113,9 +113,23 @@ export function httpGenerations(request: Request): GenerationsApi {
   };
 }
 
+/** Most libraries fit in one page; stop at 40 pages (1000 prompts) so a bad `next` can't loop. */
+const MAX_PAGES = 40;
+
 export function httpPrompts(request: Request): PromptsApi {
   return {
-    list: async () => unpage(await request<PromptTemplate[] | Paginated<PromptTemplate>>('GET', 'prompts/')),
+    async list(filters: PromptFilters = {}) {
+      const all: PromptTemplate[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const answer = await request<PromptTemplate[] | Paginated<PromptTemplate>>('GET', 'prompts/', undefined, {
+          ...filters,
+          page: page > 1 ? page : undefined,
+        });
+        all.push(...unpage(answer));
+        if (Array.isArray(answer) || !answer.next) break;
+      }
+      return all;
+    },
     create: (input) => request('POST', 'prompts/', input),
     update: (id, input) => request('PATCH', `prompts/${id}/`, input),
     remove: (id) => request('DELETE', `prompts/${id}/`),

@@ -10,7 +10,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   grok: 'Grok',
 };
 
-export const ASPECT_RATIOS = ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'] as const;
+export const ASPECT_RATIOS = ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9', '21:9'] as const;
 
 export interface User {
   id: number;
@@ -56,7 +56,8 @@ export const GENERATION_STATUSES: GenerationStatus[] = ['queued', 'sent', 'runni
 export const TERMINAL_STATUSES: ReadonlySet<GenerationStatus> = new Set(['succeeded', 'failed', 'cancelled']);
 
 export type GenerationSource = 'web' | 'local';
-export type CaptureMethod = 'download' | 'original' | 'url-upgrade' | 'displayed';
+/** Empty when the PC reported no known method. */
+export type CaptureMethod = 'download' | 'original' | 'url-upgrade' | 'displayed' | '';
 
 export interface GeneratedImage {
   id: number;
@@ -71,7 +72,8 @@ export interface GeneratedImage {
 
 export interface Generation {
   id: number;
-  device: number;
+  /** null once the device has been deleted. */
+  device: number | null;
   provider: ProviderId;
   prompt: string;
   aspect_ratio: string;
@@ -101,6 +103,12 @@ export interface NewGeneration {
   prompt: string;
   aspect_ratio?: string;
   prompt_template?: number;
+}
+
+export interface PromptFilters {
+  search?: string;
+  tag?: string;
+  provider?: ProviderId | '';
 }
 
 export interface PromptTemplate {

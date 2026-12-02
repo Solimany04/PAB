@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TokenStore } from '@/lib/api/client';
 import { ApiError } from '@/lib/api/errors';
 import { MOCK_TIMELINE, createMockApi, memoryStorage, placeholderImage } from '@/lib/api/mock';
-import { buildApi, mockModeFrom } from '@/lib/api';
+import { buildApi, mockModeFrom, resolveApiUrl } from '@/lib/api';
 
 function setup(storage = memoryStorage()) {
   let token: string | null = null;
@@ -87,11 +87,9 @@ describe('mock generations', () => {
   it('moves a web job through queued, sent, running and succeeded', async () => {
     const t = await withDevice();
     const job = await t.api.generations.create({ device: t.device.id, provider: 'gemini', prompt: 'a cat', aspect_ratio: '4:5' });
-    expect(job).toMatchObject({ status: 'queued', source: 'web', images: [] });
+    expect(job).toMatchObject({ status: 'sent', source: 'web', images: [] }); // device online: sent at once
 
-    t.tick(MOCK_TIMELINE.sent);
-    expect((await t.api.generations.get(job.id)).status).toBe('sent');
-    t.tick(MOCK_TIMELINE.running - MOCK_TIMELINE.sent);
+    t.tick(MOCK_TIMELINE.running);
     expect((await t.api.generations.get(job.id)).status).toBe('running');
     t.tick(MOCK_TIMELINE.done);
     const done = await t.api.generations.get(job.id);
@@ -106,6 +104,7 @@ describe('mock generations', () => {
     const offline = (await t.api.devices.create('Laptop')).device;
     expect(offline.online).toBe(false);
     const job = await t.api.generations.create({ device: offline.id, provider: 'chatgpt', prompt: 'x' });
+    expect(job.status).toBe('queued');
     t.tick(MOCK_TIMELINE.done * 2);
     expect((await t.api.generations.get(job.id)).status).toBe('queued');
   });
@@ -119,7 +118,7 @@ describe('mock generations', () => {
     expect((await t.api.generations.cancel(job.id)).status).toBe('cancelled');
     t.tick(MOCK_TIMELINE.done);
     expect((await t.api.generations.get(job.id)).status).toBe('cancelled');
-    await expect(t.api.generations.cancel(job.id)).rejects.toMatchObject({ status: 400 });
+    await expect(t.api.generations.cancel(job.id)).rejects.toMatchObject({ status: 409 });
 
     await t.api.generations.remove(job.id);
     await expect(t.api.generations.get(job.id)).rejects.toMatchObject({ status: 404 });
@@ -138,6 +137,15 @@ describe('mock generations', () => {
     await expect(t.api.generations.list({ page: 3 })).rejects.toMatchObject({ status: 404 });
   });
 
+  it('keeps history without its device when the device is removed', async () => {
+    const t = await withDevice();
+    const job = await t.api.generations.create({ device: t.device.id, provider: 'gemini', prompt: 'orphan' });
+    await t.api.devices.remove(t.device.id);
+    const after = await t.api.generations.get(job.id);
+    expect(after.device).toBeNull();
+    expect(after).toMatchObject({ status: 'failed', error_code: 'DEVICE_OFFLINE' });
+  });
+
   it('survives a reload through storage', async () => {
     const t = await withDevice();
     await t.api.generations.create({ device: t.device.id, provider: 'gemini', prompt: 'persisted' });
@@ -151,8 +159,13 @@ describe('mock prompts', () => {
     const t = setup();
     await t.api.auth.register({ username: 'abd', email: 'a@example.com', password: 'longenough' });
     await expect(t.api.prompts.create({ title: '', text: '', provider: '', tags: [] })).rejects.toBeInstanceOf(ApiError);
-    const p = await t.api.prompts.create({ title: 'Mug', text: 'A mug', provider: 'chatgpt', tags: ['product', ' product ', ''] });
+    const p = await t.api.prompts.create({ title: 'Mug', text: 'A mug', provider: 'chatgpt', tags: ['product', ' Product ', ''] });
     expect(p.tags).toEqual(['product']);
+    await t.api.prompts.create({ title: 'Map', text: 'Watercolor map', provider: '', tags: ['art'] });
+    expect((await t.api.prompts.list({ tag: 'PRODUCT' })).map((x) => x.title)).toEqual(['Mug']);
+    expect((await t.api.prompts.list({ search: 'watercolor' })).map((x) => x.title)).toEqual(['Map']);
+    expect((await t.api.prompts.list({ provider: 'chatgpt' }))).toHaveLength(1);
+    await t.api.prompts.remove((await t.api.prompts.list({ tag: 'art' }))[0].id);
     t.tick(1000);
     const updated = await t.api.prompts.update(p.id, { title: 'Mug shot' });
     expect(updated).toMatchObject({ title: 'Mug shot', text: 'A mug' });
@@ -166,26 +179,36 @@ describe('mock prompts', () => {
 });
 
 describe('buildApi', () => {
-  it('reads the mock mode with "planned" as the default', () => {
-    expect(mockModeFrom(undefined)).toBe('planned');
+  it('uses the mock only for "all"', () => {
+    expect(mockModeFrom(undefined)).toBe('none');
     expect(mockModeFrom('all')).toBe('all');
-    expect(mockModeFrom('none')).toBe('none');
-    expect(mockModeFrom('bogus')).toBe('planned');
+    expect(mockModeFrom('planned')).toBe('none');
   });
 
-  it('in planned mode uses the backend for auth and devices, the mock for the rest', async () => {
+  it('sends every area to the backend in "none" mode', async () => {
     const urls: string[] = [];
     const fetch = (async (url: string) => {
       urls.push(new URL(url).pathname);
-      return new Response(JSON.stringify([{ id: 4, name: 'PC', online: true, providers: [] }]), { status: 200 });
+      return new Response(JSON.stringify({ count: 0, next: null, previous: null, results: [] }), { status: 200 });
     }) as unknown as typeof globalThis.fetch;
-    const api = buildApi({ mode: 'planned', baseUrl: 'http://x/api/v1', storage: memoryStorage(), fetch });
+    const api = buildApi({ mode: 'none', baseUrl: 'http://x/api/v1', storage: memoryStorage(), fetch });
     api.tokens.set('real-token');
-    const job = await api.generations.create({ device: 4, provider: 'gemini', prompt: 'x' });
-    expect(job.device).toBe(4);
-    expect(urls).toEqual(['/api/v1/devices/']);
-    await api.prompts.create({ title: 't', text: 'x', provider: '', tags: [] });
-    expect(urls).toHaveLength(1);
+    await api.devices.list();
+    await api.generations.list();
+    await api.prompts.list();
+    expect(urls).toEqual(['/api/v1/devices/', '/api/v1/generations/', '/api/v1/prompts/']);
+  });
+
+  it('needs no backend in "all" mode', async () => {
+    const api = buildApi({ mode: 'all', baseUrl: 'http://x/api/v1', storage: memoryStorage(), fetch: () => Promise.reject(new Error('no network')) });
+    await api.auth.register({ username: 'abd', email: 'a@example.com', password: 'longenough' });
+    expect((await api.devices.create('PC')).device.name).toBe('PC');
+  });
+
+  it('resolves image paths against the API origin', () => {
+    expect(resolveApiUrl('/api/v1/images/3/file/?e=1&s=x', 'https://pab.example.com/api/v1')).toBe('https://pab.example.com/api/v1/images/3/file/?e=1&s=x');
+    expect(resolveApiUrl('https://cdn.example.com/a.png', 'https://pab.example.com/api/v1')).toBe('https://cdn.example.com/a.png');
+    expect(resolveApiUrl('data:image/png;base64,AA')).toBe('data:image/png;base64,AA');
   });
 });
 
