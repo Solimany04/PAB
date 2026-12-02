@@ -79,7 +79,7 @@ Login is throttled (10 per minute per client). Passwords go through Django's val
 
 - `source`: `web` (sent from the dashboard) or `local` (run from Claude on the PC and reported by the device).
 - `status`: `queued` -> `sent` -> `running` -> `succeeded` | `failed` | `cancelled`. A web job whose device is offline stays `queued` until the device connects, and fails with `DEVICE_OFFLINE` after 10 minutes.
-- `error_code`: the Node server's codes (see [PROTOCOL.md](PROTOCOL.md)) plus `DEVICE_OFFLINE`.
+- `error_code`: the Node server's codes (see [PROTOCOL.md](PROTOCOL.md)), plus from the device `BAD_PROVIDER`, `BAD_REQUEST` (empty or too-long prompt), `NO_IMAGE` (the site answered without an image) and `UPLOAD_FAILED`, plus `DEVICE_OFFLINE` from the server.
 
 `image` = `{id, url, width, height, mime_type, size_bytes, method, created_at}`. `url` is a signed, expiring URL that works in a plain `<img src>`. `method` is the capture method the server reports: `download`, `original`, `url-upgrade` or `displayed`.
 
@@ -133,7 +133,12 @@ The first frame must be `hello`; anything else first gets an `error` frame. Prov
 { "type": "error", "code": "BAD_FRAME" | "UNSUPPORTED", "message": "..." }  // UNSUPPORTED: job frames before job dispatch ships
 ```
 
-The device runs a `job.submit` through the same per-provider queue as MCP jobs, uploads each image to `POST /device/generations/{job}/images/`, then sends `job.done`. Reconnect with backoff 1 s, 2 s, 4 s ... up to 60 s, with jitter. Close code 4401 (bad token) or 4403 (device revoked) means stop retrying until the token is changed.
+The device runs a `job.submit` through the same per-provider queue as MCP jobs, uploads each image to `POST /device/generations/{job}/images/` (3 tries on 5xx or 429), then sends `job.done`. Reconnect with backoff 1 s, 2 s, 4 s ... up to 60 s, with jitter. Close code 4401 (bad token) or 4403 (device revoked), or an HTTP 401/403 answer to the upgrade, means stop retrying until the token is changed.
+
+Delivery rules, so the server can resend safely:
+
+- A `job.submit` for a job the device already has is answered again with `job.accepted`, or with the same final frame if it has finished. The server may resend `job.submit` for every `sent` job after each `welcome`.
+- Final frames (`job.done`, `job.failed`) that could not be sent are queued on the device and sent after the next `welcome`. The server treats a repeated final frame for a finished job as a no-op.
 
 ## Browser events: `wss://<host>/ws/events/?ticket=<ticket>` (day 1: `device.updated`; planned: `generation.updated`)
 
@@ -144,6 +149,6 @@ Server -> browser only. A bad, used or expired ticket closes with 4401. Get a ne
 { "type": "generation.updated", "generation": { ...generation } }
 ```
 
-## Node cloud-link settings (planned)
+## Node cloud-link settings (PR #17)
 
-New section `cloud` in `server/src/settings.js`: `cloud.enabled` (default `false`), `cloud.url` (for example `https://pab.example.com`), `cloud.deviceToken`, `cloud.uploadLocalJobs` (default `true`). Env: `PAB_CLOUD_URL`, `PAB_CLOUD_TOKEN`. With `enabled` false or no token, nothing changes from 2.2.0.
+New section `cloud` in `server/src/settings.js`: `cloud.enabled` (default `false`), `cloud.url` (for example `https://pab.example.com`), `cloud.deviceToken`, `cloud.uploadLocalJobs` (default `true`). Env: `PAB_CLOUD_ENABLED`, `PAB_CLOUD_URL`, `PAB_CLOUD_TOKEN`, `PAB_CLOUD_UPLOAD_LOCAL`. With `enabled` false or no token, nothing changes from 2.2.0.
