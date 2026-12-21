@@ -40,11 +40,11 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.17.0",
-    "ws": "^8.18.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ws": "^8.23.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "playwright": "^1.65.1"
+    "playwright": "^1.66.1"
   }
 }
